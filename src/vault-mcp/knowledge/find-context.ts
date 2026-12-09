@@ -1,0 +1,166 @@
+/** vault_find_context's use case: one call that gathers what an agent needs
+ *  before answering or writing about a topic: the rules note, the best
+ *  matching notes with their versions and backlinks, matching memory entries,
+ *  and the folder the topic most likely belongs in. */
+
+import { posix } from "node:path"
+import type { MemoryRecallEntry, SearchIndex, SearchResult } from "../search/search-index.js"
+import type { Logger } from "../../logger.js"
+import { resolveSafePath } from "../vault-operations/vault-filesystem.js"
+import { readContentWithVersion } from "../safety/content-version.js"
+import { assertVisibleStoredPath } from "../vault-operations/stored-path.js"
+import { describeErrorForLog } from "../../utils/describe-error.js"
+
+type ContextSearch = Pick<SearchIndex, "hybridSearch" | "getBacklinks" | "memoryRecall">
+
+type ContextNote = {
+  path: string
+  title: string
+  folder: string
+  type: string | null
+  tags: string[]
+  snippet: string
+  modified: string
+  version: string | null
+  backlinks?: string[]
+}
+
+type ContextNoteContent = { path: string; version: string; content: string }
+
+type FindContextResult = {
+  query: string
+  rules_note: { path: string; version: string } | null
+  notes: ContextNote[]
+  contents?: ContextNoteContent[]
+  memory?: MemoryRecallEntry[]
+  likely_folder?: string
+  shared_tags?: string[]
+}
+
+// Backlinks for the leading results only: they show how a topic is wired in,
+// and the tail of a result list rarely matters for that.
+const BACKLINK_RESULT_COUNT = 3
+
+// Full text costs the most context, so it is capped well below the note count.
+export const MAX_CONTENT_NOTES = 3
+
+const MEMORY_ENTRY_LIMIT = 5
+
+const readVersionOrNull = async (vaultPath: string, path: string): Promise<string | null> => {
+  const entry = await readContentWithVersion(resolveSafePath(vaultPath, path))
+  return entry?.version ?? null
+}
+
+/** The folder most of the results share, when one folder holds at least two. */
+const findLikelyFolder = (results: readonly SearchResult[]): string | undefined => {
+  const folderCounts = new Map<string, number>()
+
+  for (const result of results) {
+    const folder = posix.dirname(result.path)
+    folderCounts.set(folder, (folderCounts.get(folder) ?? 0) + 1)
+  }
+  const ranked = [...folderCounts.entries()].toSorted((left, right) => right[1] - left[1])
+  const top = ranked[0]
+
+  if (!top || top[1] < 2 || top[0] === ".") return undefined
+  return top[0]
+}
+
+/** Tags that two or more results carry, most shared first. */
+const findSharedTags = (results: readonly SearchResult[]): string[] => {
+  const tagCounts = new Map<string, number>()
+
+  for (const tag of results.flatMap((result) => result.tags)) {
+    tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
+  }
+  return [...tagCounts.entries()]
+    .filter(([, count]) => count >= 2)
+    .toSorted((left, right) => right[1] - left[1])
+    .map(([tag]) => tag)
+}
+
+const findContext = async (
+  params: {
+    vaultPath: string
+    search: ContextSearch
+    query: string
+    limit: number
+    contentNoteCount: number
+    memoryEnabled: boolean
+    rulesNotePath: string
+  },
+  logger: Logger,
+): Promise<FindContextResult> => {
+  const { vaultPath, search, query } = params
+  const searchResult = await search.hybridSearch({ query, limit: params.limit }, logger)
+  const noteResults = searchResult.results.filter((result) => result.kind === "note")
+
+  const notes = await Promise.all(
+    noteResults.map(async (result, index): Promise<ContextNote> => {
+      const version = await readVersionOrNull(vaultPath, result.path)
+      const backlinks =
+        index < BACKLINK_RESULT_COUNT
+          ? search.getBacklinks({ path: result.path }, logger).map((entry) => entry.path)
+          : undefined
+      return {
+        path: result.path,
+        title: result.title,
+        folder: result.folder,
+        type: result.type,
+        tags: result.tags,
+        snippet: result.snippet,
+        modified: result.modified,
+        version,
+        ...(backlinks && backlinks.length > 0 ? { backlinks } : {}),
+      }
+    }),
+  )
+
+  const contentNotes = notes.slice(0, Math.min(params.contentNoteCount, MAX_CONTENT_NOTES))
+  const contents = await Promise.all(
+    contentNotes.map(async (note): Promise<ContextNoteContent | undefined> => {
+      const fullPath = resolveSafePath(vaultPath, note.path)
+      await assertVisibleStoredPath({ vaultPath, fullPath })
+      const entry = await readContentWithVersion(fullPath)
+      return entry
+        ? { path: note.path, version: entry.version, content: entry.content.toString("utf8") }
+        : undefined
+    }),
+  )
+  const readContents = contents.filter((content) => content !== undefined)
+
+  const rulesVersion = await readVersionOrNull(vaultPath, params.rulesNotePath)
+  const memory = params.memoryEnabled ? await recallMemory({ search, query }, logger) : undefined
+  const likelyFolder = findLikelyFolder(noteResults)
+  const sharedTags = findSharedTags(noteResults)
+
+  return {
+    query,
+    rules_note: rulesVersion ? { path: params.rulesNotePath, version: rulesVersion } : null,
+    notes,
+    ...(readContents.length > 0 ? { contents: readContents } : {}),
+    ...(memory && memory.length > 0 ? { memory } : {}),
+    ...(likelyFolder ? { likely_folder: likelyFolder } : {}),
+    ...(sharedTags.length > 0 ? { shared_tags: sharedTags } : {}),
+  }
+}
+
+/** Memory entries matching the query; an empty list when recall fails, so a
+ *  memory problem never hides the note results. */
+const recallMemory = async (
+  params: { search: ContextSearch; query: string },
+  logger: Logger,
+): Promise<MemoryRecallEntry[]> => {
+  try {
+    const recalled = await params.search.memoryRecall(
+      { query: params.query, limit: MEMORY_ENTRY_LIMIT },
+      logger,
+    )
+    return recalled.entries
+  } catch (error) {
+    logger.warn("find_context_memory_recall_failed", describeErrorForLog(error))
+    return []
+  }
+}
+
+export const knowledgeContext = { findContext }

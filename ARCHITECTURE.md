@@ -14,6 +14,7 @@ Cursor, OpenCode — can read, write, and search your vault from anywhere.
 - [Data Flow](#data-flow)
 - [MCP Tools](#mcp-tools) — [Vault read/write](#vault-readwrite) · [Search](#search) · [Properties](#property-discovery--daily-notes) · [Memory](#memory) · [Link queries](#link-queries) · [Files](#files) · [Tasks](#tasks)
 - [MCP Prompts](#mcp-prompts)
+- [Safety Layer](#safety-layer)
 - [Hybrid Search](#hybrid-search)
 - [Infrastructure](#infrastructure) — [Auth](#auth-oauth-21--defense-in-depth) · [Container Startup](#container-startup) · [Data Integrity](#data-integrity)
 - [Cost](#cost)
@@ -570,6 +571,40 @@ Alongside tools, the server registers MCP **prompts** (`prompts/list` / `prompts
 | `daily-review`      | `date?`, `max_chars?` | the daily note, `getOutgoingLinks` with broken-link flags, `getBacklinks`, `modifiedOnDate`, and `listTasks`                                             |
 
 `max_chars` caps the content a prompt embeds, for clients with payload limits; the [README's prompts table](./README.md#prompts) says what each gives the user. `daily-review` uses `modifiedOnDate`, not `recentNotes`, so a past-date review shows activity from _that_ date, not today's globally recent notes.
+
+## Safety Layer
+
+`src/vault-mcp/safety/` wraps every tool call in `createGatedRegisterTool`, so
+the rules hold for every client without depending on the model's discipline.
+`server.ts` builds one `SafetyServices` per process; sessions share it.
+
+- **Content versions** — a version is `v1:` plus the first 16 hex characters
+  of the SHA-256 of the file's bytes (`content-version.ts`).
+- **Read ledger** — read tools record the version each MCP session saw
+  (`read-ledger.ts`, in memory, LRU-bounded). Their results gain a
+  `[vault-cortex] version of …` line.
+- **Write guard** — `write-guard.ts` maps each tool to a kind (`read`,
+  `modify`, `write`, `tracked`, `delete`, `move`) and its path arguments:
+  1. resolve the paths and read their current versions;
+  2. check freshness: an existing note needs the session's recorded version
+     or a matching `expected_version` (an optional input the guard adds to
+     versioned tools);
+  3. `enforce` refuses a violation, `warn` lets it through and reports it;
+     `DELETE_MODE` blocks deletes on its own;
+  4. snapshot the current content into history;
+  5. run the tool, read the paths back, verify the outcome, record the new
+     versions and append an audit row.
+- **Safety store** — `safety-store.ts` keeps history, audit and knowledge
+  plans in `safety.db` beside the search index, outside the vault, purged
+  after `HISTORY_RETENTION_DAYS`.
+- **Client identity** — `client-identity.ts` maps the OAuth client's
+  registered name to the `writer` label (`claude`, `chatgpt`, the name in
+  lower case, or `static` for `MCP_AUTH_TOKEN`).
+- **Knowledge tools** — `src/vault-mcp/knowledge/` holds the use cases:
+  `find-context.ts` (search, backlinks, memory recall, rules note),
+  `knowledge-plans.ts` (propose pins every target's version and screens for
+  secrets and sensitive topics; apply re-checks the versions, then writes,
+  stamps, verifies and audits each change) and `version-restore.ts`.
 
 ## Hybrid Search
 

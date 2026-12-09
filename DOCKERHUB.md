@@ -66,7 +66,7 @@ See the [full Quick Start guide](https://github.com/aliasunder/vault-cortex#quic
 Reads and edits can work on part of a note, so a long note doesn't fill the agent's context window. `vault_read_note` can return just a note's properties, its heading outline, one section, or a window of lines. `vault_replace_span` and `vault_delete_span` find a block by a short fragment of its first and last lines, and `vault_insert_at_anchor` places new lines beside a line found the same way, so the agent edits a block without reproducing it.
 
 | Category | Tool | Description |
-| --------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| --------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | **Vault CRUD** | `vault_read_note` | Read a note — full body, properties, outline, or a section |
 |  | `vault_write_note` | Create a note (fails if it already exists; set `overwrite` to replace) |
 |  | `vault_patch_note` | Heading-targeted edit (append, prepend, insert, or replace, which refuses a section with child headings unless told otherwise) |
@@ -103,6 +103,10 @@ Reads and edits can work on part of a note, so a long note doesn't fill the agen
 |  | `vault_move_file` | Move or rename a non-markdown file, rewriting links across the vault |
 |  | `vault_list_files` | Browse the vault's non-markdown files with sizes and per-extension counts, filtered by folder, extension or glob |
 | **Daily Notes** | `vault_get_daily_note` | Today's (or any date's) daily note |
+| **Knowledge** | `vault_find_context` | One call before answering or writing: rules note, best notes with versions and backlinks, memory, likely folder |
+|  | `vault_update_knowledge_propose` | Check a set of changes against the vault and store them as a plan for the user to review — writes nothing |
+|  | `vault_update_knowledge_apply` | Apply a reviewed plan — refused if a note changed since, each change verified, logged and restorable |
+|  | `vault_restore_version` | List the earlier versions the server kept of a note, or put one back |
 
 ---
 

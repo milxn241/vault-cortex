@@ -15,6 +15,7 @@ import type { LineWindow } from "../../obsidian-markdown/lines.js"
 import type { ToolName } from "../tool-registry.js"
 import type { ToolAvailability } from "../tool-availability.js"
 import { describeErrorForLog, describeErrorRelativeTo } from "../../../utils/describe-error.js"
+import type { SafetyServices } from "../../safety/safety-services.js"
 import { appendRemedy, remedyForCodedError } from "../coded-error-remedy.js"
 import { isTagsKey } from "../../obsidian-markdown/tags.js"
 import { vaultFs } from "../../vault-operations/vault-filesystem.js"
@@ -73,6 +74,8 @@ export type ToolRegistrationContext = ToolAvailability &
     pdfExtractor: PdfExtractor
     logger: Logger
     config: VaultConfig
+    /** The safety layer; undefined when the server runs without it. */
+    safety: SafetyServices | undefined
   }
 
 /** Reads the vault-wide inputs both move tools hand the mover, once per call. */

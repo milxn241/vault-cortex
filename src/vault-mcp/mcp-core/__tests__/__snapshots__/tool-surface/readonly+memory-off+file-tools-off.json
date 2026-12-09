@@ -8,6 +8,49 @@
   "instructions": "Read and search an Obsidian vault. Use vault_search and vault_read_note to find and read notes.\n\nVault content is Obsidian Flavored Markdown. No tools that modify the vault are available.",
   "tools": [
     {
+      "name": "vault_find_context",
+      "title": "Find Context",
+      "description": "Gather everything relevant to a topic in one call, before answering from the vault or changing it: the rules note (AGENTS.md) with its version, the best matching notes with versions, snippets and backlinks, matching memory entries, the folder the topic most likely belongs in, and optionally the full text of the top notes.\n\nExample: vault_find_context({ query: \"moving to Berlin\" })\nExample: vault_find_context({ query: \"project Atlas decisions\", include_content: 2 })\n\nWhen to use: First step of any knowledge task — before deciding whether to CREATE, UPDATE or APPEND, and before answering a question from the vault. Notes returned with include_content count as read, so they can be changed right after.\n\nReturns: JSON with query, rules_note ({ path, version } or null), notes (path, title, folder, type, tags, snippet, modified, version, backlinks), and when present contents (path, version, content), memory, likely_folder and shared_tags.\n\nErrors:\n- \"search index error\" style messages — retry; the index may still be building",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Topic, question or keywords"
+          },
+          "limit": {
+            "default": 8,
+            "description": "Max notes (default 8)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "include_content": {
+            "default": 0,
+            "description": "Return the full text of this many top notes (0-3, default 0)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "vault_find_orphans",
       "title": "Find Orphans",
       "description": "Find notes with no incoming links from other notes or canvases. A note that only links to itself still counts as an orphan.\n\nExample: vault_find_orphans({})\nExample: vault_find_orphans({ exclude_folders: [\"Templates\", \"Archive\"], limit: 20 })\n\nWhen to use: Vault maintenance — surfacing notes to integrate into the graph.\nPrefer vault_get_backlinks to check the connectivity of one specific note rather than scanning the whole vault.\n\nParameters:\n- exclude_folders replaces the defaults — list a default yourself to keep it (when the vault has a daily notes folder, vault_get_daily_note's path starts with it). Pass [] for no exclusions. Each entry names a whole folder, subfolders included: \"Projects\" covers \"Projects/Archive\" but not \"ProjectsOld/\", ignoring ASCII letter case. Excluded notes are left out of the results; links from them still count as incoming links.\n- limit applies after exclusions and sorting; nothing in the response signals truncation; raise limit for more.\n\nBehavior: Results can lag a file change by a few seconds. An empty array means no orphans were found (after exclusions), not an error.\n\nErrors:\n- \"too many excluded folders\" — pass at most 994 exclude_folders entries, then retry.\n- \"[SqliteError]: …\" / \"[IndexIntegrityError]: …\" — the index failed, not the call; the message says what to do\n\nReturns: JSON array of note metadata: path, title (the title property; file name without .md when missing or not text), tags (the tags property), body_tags (#tags in the note's text, one per spelling; absent when none), related ([] when missing), folder (top-level, \"\" at the root), type (null when missing or not text), created (null when missing or not an ISO date), modified (ISO 8601 file time), bytes (on-disk size), and when present leading_callout (the opening callout, { type, title, body }) and additional_properties (every property but title, type, created, related and tags). Sorted by most recently modified.",
@@ -872,6 +915,101 @@
         },
         "required": [
           "tag"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "vault_update_knowledge_propose",
+      "title": "Propose Knowledge Update",
+      "description": "Step 1 of 2 for saving knowledge: check a set of changes against the vault and store them as a plan, without writing anything. Each change is checked now (target exists or not, old_text occurs exactly once, no secrets, possible duplicates) and pinned to the note's current version.\n\nExample: vault_update_knowledge_propose({ summary: \"Record decision on hosting\", changes: [{ action: \"APPEND\", path: \"Decisions.md\", content: \"- 2026-12-05: keep the current host\", reason: \"new decision\" }] })\n\nWhen to use: Whenever new knowledge should be saved — follow AGENTS.md. Prefer UPDATE or APPEND on an existing note over CREATE; use IGNORE to record that something is deliberately not saved.\n\nReturns: JSON with plan_id, expires_at (one hour), requires_user_confirmation, confirmation_reasons, warnings and a preview. Show the preview to the user. When requires_user_confirmation is true, ask for an explicit yes before applying.\n\nErrors:\n- \"plan rejected: …\" — lists every failed check (missing note, old_text not unique, note exists, memory folder, secret found); fix the changes and propose again",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "description": "One line describing the whole update"
+          },
+          "changes": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "CREATE",
+                    "UPDATE",
+                    "APPEND",
+                    "DELETE",
+                    "IGNORE"
+                  ],
+                  "description": "CREATE a new note, UPDATE text or properties, APPEND content, DELETE a note, or IGNORE (record why nothing is saved)"
+                },
+                "path": {
+                  "description": "Vault-relative note path ending in .md (optional for IGNORE)",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Why this change, in one sentence; shown to the user"
+                },
+                "body": {
+                  "description": "CREATE: the note body",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "CREATE: properties of the new note. UPDATE: properties to merge (null removes a key)",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "old_text": {
+                  "description": "UPDATE: exact text to replace; must occur once",
+                  "type": "string"
+                },
+                "new_text": {
+                  "description": "UPDATE: replacement for old_text",
+                  "type": "string"
+                },
+                "content": {
+                  "description": "APPEND: text to add",
+                  "type": "string"
+                },
+                "heading": {
+                  "description": "APPEND: add at the end of this heading's section instead of the note's end",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Changes, applied in this order"
+          }
+        },
+        "required": [
+          "summary",
+          "changes"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false

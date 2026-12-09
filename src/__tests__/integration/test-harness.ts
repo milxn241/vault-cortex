@@ -109,6 +109,10 @@ const buildServerEnv = (
   PATH: process.env.PATH ?? "",
   HOME: process.env.HOME ?? "",
   NODE_ENV: "test",
+  // The safety layer adds result lines and tools; the suites that pin the
+  // unguarded surface run without it, and the safety suite turns it on.
+  WRITE_GUARD_MODE: "off",
+  KNOWLEDGE_TOOLS_ENABLED: "false",
   ...overrides,
 })
 

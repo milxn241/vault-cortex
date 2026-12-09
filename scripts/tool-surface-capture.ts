@@ -9,7 +9,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { Prompt, Tool } from "@modelcontextprotocol/sdk/types.js"
-import { loadConfig } from "../src/vault-mcp/config.js"
+import { loadConfig, loadSafetyConfig } from "../src/vault-mcp/config.js"
+import { createSafetyServices } from "../src/vault-mcp/safety/safety-services.js"
 import { createSearchIndex } from "../src/vault-mcp/search/search-index.js"
 import {
   computeEnabledToolNames,
@@ -88,6 +89,8 @@ export const SURFACE_COMBOS: readonly SurfaceCombo[] = [
   ...axisSubsets.map(comboFromFlippedAxes),
   { name: "disabled-tools", env: { DISABLED_TOOLS: "vault_patch_note,vault_list_tasks" } },
   { name: "obsidian-sync", env: { OBSIDIAN_SYNC: "true" } },
+  { name: "write-guard-off", env: { WRITE_GUARD_MODE: "off" } },
+  { name: "knowledge-off", env: { KNOWLEDGE_TOOLS_ENABLED: "false" } },
 ]
 
 const noop = (): void => {}
@@ -134,7 +137,17 @@ export type SurfaceCapture = {
  */
 export const captureToolSurface = async (combo: SurfaceCombo): Promise<SurfaceCapture> => {
   const config = loadConfig(combo.env)
-  const { instructions, description } = buildServerMetadata(config, computeEnabledToolNames(config))
+  const safety = createSafetyServices({
+    config: loadSafetyConfig(combo.env),
+    dbPath: ":memory:",
+    vaultPath: "/vault",
+    memoryDir: config.memoryDir,
+    logger: silentLogger,
+  })
+  const { instructions, description } = buildServerMetadata(
+    config,
+    computeEnabledToolNames(config, safety),
+  )
   const server = new McpServer({ name: "vault-cortex", version: "0.0.0" }, { instructions })
   const registrationContext = {
     server,
@@ -154,6 +167,7 @@ export const captureToolSurface = async (combo: SurfaceCombo): Promise<SurfaceCa
     }),
     logger: silentLogger,
     config,
+    safety,
   }
   registerTools(registrationContext)
   registerPrompts(registrationContext)

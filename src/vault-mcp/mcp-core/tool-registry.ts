@@ -44,14 +44,20 @@ export const TOOL_NAMES = {
   VAULT_DELETE_FILE: "vault_delete_file",
   VAULT_MOVE_FILE: "vault_move_file",
   VAULT_LIST_FILES: "vault_list_files",
+  VAULT_FIND_CONTEXT: "vault_find_context",
+  VAULT_UPDATE_KNOWLEDGE_PROPOSE: "vault_update_knowledge_propose",
+  VAULT_UPDATE_KNOWLEDGE_APPLY: "vault_update_knowledge_apply",
+  VAULT_RESTORE_VERSION: "vault_restore_version",
 } as const
 
 export type ToolName = (typeof TOOL_NAMES)[keyof typeof TOOL_NAMES]
 
-/** Feature group a tool registers under. "memory" and "asset" are the
- *  flag-gated groups (MEMORY_ENABLED, FILE_TOOLS_ENABLED); the rest are
- *  always on. */
-export type ToolGroup = "vault-crud" | "search" | "memory" | "daily-note" | "task" | "asset"
+/** Feature group a tool registers under. "memory", "asset" and "knowledge"
+ *  are the flag-gated groups (MEMORY_ENABLED, FILE_TOOLS_ENABLED,
+ *  KNOWLEDGE_TOOLS_ENABLED, the last also needing the safety layer); the rest
+ *  are always on. */
+export type ToolGroup =
+  "vault-crud" | "search" | "memory" | "daily-note" | "task" | "asset" | "knowledge"
 
 type ToolAnnotations = {
   readOnlyHint: boolean
@@ -303,6 +309,27 @@ export const TOOL_REGISTRY: readonly RegistryEntry[] = [
     name: TOOL_NAMES.VAULT_LIST_FILES,
     group: "asset",
     annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: TOOL_NAMES.VAULT_FIND_CONTEXT,
+    group: "knowledge",
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: TOOL_NAMES.VAULT_UPDATE_KNOWLEDGE_PROPOSE,
+    group: "knowledge",
+    // Stores a plan outside the vault; the vault itself is untouched.
+    annotations: READ_ONLY_ANNOTATIONS,
+  },
+  {
+    name: TOOL_NAMES.VAULT_UPDATE_KNOWLEDGE_APPLY,
+    group: "knowledge",
+    annotations: DESTRUCTIVE_WRITE_ANNOTATIONS,
+  },
+  {
+    name: TOOL_NAMES.VAULT_RESTORE_VERSION,
+    group: "knowledge",
+    annotations: DESTRUCTIVE_WRITE_ANNOTATIONS,
   },
 ]
 

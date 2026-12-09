@@ -371,3 +371,85 @@ export const loadConfig = (env: Record<string, string | undefined> = process.env
     syncStateDbPath,
   })
 }
+
+// ── Safety config ──────────────────────────────────────────────
+
+/** Settings of the safety layer (write guard, audit, history) and the
+ *  knowledge tools built on it. Kept apart from VaultConfig: the safety layer
+ *  wraps the tool surface, and a server built without it serves the same
+ *  tools as before. */
+export type SafetyConfig = Readonly<{
+  /** `off` passes every call through untouched. `warn` audits, keeps history
+   *  and reports READ-BEFORE-WRITE or version violations in the result.
+   *  `enforce` refuses such writes. Set via WRITE_GUARD_MODE. */
+  writeGuardMode: "off" | "warn" | "enforce"
+  /** `allow` keeps the delete tools as they are. `confirm` refuses direct
+   *  deletes and routes them through a knowledge plan the user confirms.
+   *  `deny` refuses every delete. Set via DELETE_MODE. */
+  deleteMode: "allow" | "confirm" | "deny"
+  /** Days the history store keeps earlier versions and audit rows. Set via
+   *  HISTORY_RETENTION_DAYS. */
+  historyRetentionDays: number
+  /** Serves vault_find_context, the knowledge plan tools and
+   *  vault_restore_version. Set via KNOWLEDGE_TOOLS_ENABLED. */
+  knowledgeToolsEnabled: boolean
+  /** The vault note holding the rules every agent follows; vault_find_context
+   *  points at it. Set via KNOWLEDGE_RULES_PATH. */
+  rulesNotePath: string
+  /** When true, applied knowledge plans set `updated`, `updated_by` and the
+   *  writer's tag on the notes they change. Set via STAMP_WRITER. */
+  stampWriter: boolean
+}>
+
+export const loadSafetyConfig = (
+  env: Record<string, string | undefined> = process.env,
+): SafetyConfig => {
+  const writeGuardMode = z
+    .enum(["off", "warn", "enforce"])
+    .parse(envVar.from(env).get("WRITE_GUARD_MODE").default("warn").asString())
+
+  const deleteMode = z
+    .enum(["allow", "confirm", "deny"])
+    .parse(envVar.from(env).get("DELETE_MODE").default("allow").asString())
+
+  // 30 days covers a month of edits, long enough to notice a bad change in a
+  // note that is rarely opened.
+  const historyRetentionDaysRaw = envVar
+    .from(env)
+    .get("HISTORY_RETENTION_DAYS")
+    .default("30")
+    .asIntPositive()
+
+  if (historyRetentionDaysRaw === 0) {
+    throw new Error('env-var: "HISTORY_RETENTION_DAYS" must be greater than 0')
+  }
+
+  const knowledgeToolsEnabled = envVar
+    .from(env)
+    .get("KNOWLEDGE_TOOLS_ENABLED")
+    .default("true")
+    .asBool()
+
+  const rulesNotePathRaw = envVar
+    .from(env)
+    .get("KNOWLEDGE_RULES_PATH")
+    .default("AGENTS.md")
+    .asString()
+    .trim()
+  const rulesNotePath = toCanonicalVaultPath(toForwardSlashes(rulesNotePathRaw))
+
+  if (!rulesNotePath.endsWith(".md") || rulesNotePath.split("/").includes("..")) {
+    throw new Error('env-var: "KNOWLEDGE_RULES_PATH" must be a vault-relative path ending in .md')
+  }
+
+  const stampWriter = envVar.from(env).get("STAMP_WRITER").default("true").asBool()
+
+  return Object.freeze({
+    writeGuardMode,
+    deleteMode,
+    historyRetentionDays: historyRetentionDaysRaw,
+    knowledgeToolsEnabled,
+    rulesNotePath,
+    stampWriter,
+  })
+}

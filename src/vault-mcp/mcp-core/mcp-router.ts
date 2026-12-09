@@ -15,6 +15,7 @@ import type { OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/
 import type { SearchIndex } from "../search/search-index.js"
 import type { VaultConfig } from "../config.js"
 import { computeEnabledToolNames, registerTools } from "./tool-definitions.js"
+import type { SafetyServices } from "../safety/safety-services.js"
 import { registerPrompts } from "./prompt-definitions.js"
 import { TOOL_REGISTRY } from "./tool-registry.js"
 import type { ToolName } from "./tool-registry.js"
@@ -34,6 +35,9 @@ type McpRouterOptions = {
   /** Whether /mcp rate-limits failed sign-in attempts. server.ts turns it
    *  on only for an MCP_AUTH_TOKEN short enough to guess. */
   failedAuthLimiterEnabled: boolean
+  /** The safety layer every session's tools run through; undefined serves
+   *  the tools unguarded. */
+  safety?: SafetyServices | undefined
 }
 
 // How many 401 answers a minute one client IP (an IPv6 client by its /56)
@@ -160,6 +164,7 @@ export const createMcpRouter = ({
   resolveClientIp,
   serverUrl,
   failedAuthLimiterEnabled,
+  safety,
 }: McpRouterOptions): Router => {
   const router = Router()
   // MCP spec: a 401 MUST carry WWW-Authenticate with a resource_metadata
@@ -375,7 +380,7 @@ export const createMcpRouter = ({
     })
     const { instructions, description } = buildServerMetadata(
       config,
-      computeEnabledToolNames(config),
+      computeEnabledToolNames(config, safety),
     )
     const server = new McpServer(
       {
@@ -402,6 +407,7 @@ export const createMcpRouter = ({
       pdfExtractor,
       logger: sessionLogger,
       config,
+      safety,
     })
     registerPrompts({
       server,

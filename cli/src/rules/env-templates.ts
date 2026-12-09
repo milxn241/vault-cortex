@@ -100,6 +100,26 @@ READONLY_MODE=false
 # Subtractive only — it cannot re-enable a tool another setting hides; an
 # unknown tool name stops the server at startup so typos surface immediately.
 # DISABLED_TOOLS=vault_delete_note,vault_move_note
+# Write guard (default: warn). Every read returns the note's version; a
+# write to an existing note needs that version in the same session.
+# enforce refuses violating writes, warn reports them in the result, off
+# turns the guard (and its history and audit) off.
+WRITE_GUARD_MODE=warn
+# Deletes (default: allow). confirm refuses direct deletes and routes them
+# through vault_update_knowledge_propose/apply with the user's yes; deny
+# refuses every delete.
+DELETE_MODE=allow
+# Days the server keeps earlier note versions and audit rows (default: 30).
+HISTORY_RETENTION_DAYS=30
+# Knowledge tools: vault_find_context, the propose/apply plan tools and
+# vault_restore_version (default: true).
+KNOWLEDGE_TOOLS_ENABLED=true
+# The note holding your agents' rules; vault_find_context points at it
+# (default: AGENTS.md).
+KNOWLEDGE_RULES_PATH=AGENTS.md
+# Applied plans set updated, updated_by and the writer's tag (claude or
+# chatgpt) on the notes they change (default: true).
+STAMP_WRITER=true
 # Memory folder name in your vault (default: About Me).
 MEMORY_DIR=About Me
 
@@ -284,6 +304,26 @@ READONLY_MODE=false
 # Subtractive only — it cannot re-enable a tool another setting hides; an
 # unknown tool name stops the server at startup so typos surface immediately.
 # DISABLED_TOOLS=vault_delete_note,vault_move_note
+# Write guard (default: warn). Every read returns the note's version; a
+# write to an existing note needs that version in the same session.
+# enforce refuses violating writes, warn reports them in the result, off
+# turns the guard (and its history and audit) off.
+WRITE_GUARD_MODE=warn
+# Deletes (default: allow). confirm refuses direct deletes and routes them
+# through vault_update_knowledge_propose/apply with the user's yes; deny
+# refuses every delete.
+DELETE_MODE=allow
+# Days the server keeps earlier note versions and audit rows (default: 30).
+HISTORY_RETENTION_DAYS=30
+# Knowledge tools: vault_find_context, the propose/apply plan tools and
+# vault_restore_version (default: true).
+KNOWLEDGE_TOOLS_ENABLED=true
+# The note holding your agents' rules; vault_find_context points at it
+# (default: AGENTS.md).
+KNOWLEDGE_RULES_PATH=AGENTS.md
+# Applied plans set updated, updated_by and the writer's tag (claude or
+# chatgpt) on the notes they change (default: true).
+STAMP_WRITER=true
 # Memory folder name in your vault (default: About Me).
 MEMORY_DIR=About Me
 

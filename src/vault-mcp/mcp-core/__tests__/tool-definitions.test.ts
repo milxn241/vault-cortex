@@ -11,7 +11,8 @@ import { DateTime } from "luxon"
 import { z } from "zod"
 import { computeEnabledToolNames, registerTools } from "../tool-definitions.js"
 import { TOOL_NAMES, TOOL_REGISTRY } from "../tool-registry.js"
-import { loadConfig } from "../../config.js"
+import { loadConfig, loadSafetyConfig } from "../../config.js"
+import { createSafetyServices } from "../../safety/safety-services.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { createSearchIndex } from "../../search/search-index.js"
 import type { SearchIndex } from "../../search/search-index.js"
@@ -67,6 +68,18 @@ type RegisterToolCall = [
   handler: (...args: unknown[]) => Promise<unknown>,
 ]
 
+/** Safety services with the write guard off: every handler runs as it does
+ *  without the safety layer, while the knowledge tools it gates register. */
+const createUnguardedSafety = (): ReturnType<typeof createSafetyServices> => {
+  return createSafetyServices({
+    config: loadSafetyConfig({ WRITE_GUARD_MODE: "off" }),
+    dbPath: ":memory:",
+    vaultPath: "/test-vault",
+    memoryDir: "About Me",
+    logger,
+  })
+}
+
 let mockServer: { registerTool: ReturnType<typeof vi.fn> }
 let calls: RegisterToolCall[]
 
@@ -79,6 +92,7 @@ beforeEach(() => {
     search: stubSearchIndex(),
     logger,
     config: loadConfig({}),
+    safety: createUnguardedSafety(),
   })
   calls = mockServer.registerTool.mock.calls as RegisterToolCall[]
 })
@@ -96,6 +110,7 @@ const registerWithConfig = (
     search: context.search ?? stubSearchIndex(),
     logger: context.logger ?? logger,
     config: loadConfig(env),
+    safety: createUnguardedSafety(),
   })
   return server.registerTool.mock.calls as RegisterToolCall[]
 }

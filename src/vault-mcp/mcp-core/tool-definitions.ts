@@ -22,6 +22,10 @@ import { registerMemoryTools } from "./tools/memory-tools.js"
 import { registerDailyNoteTools } from "./tools/daily-note-tools.js"
 import { registerTaskTools } from "./tools/task-tools.js"
 import { registerAssetTools } from "./tools/asset-tools.js"
+import { registerKnowledgeTools } from "./tools/knowledge-tools.js"
+import { z } from "zod"
+import type { SafetyServices } from "../safety/safety-services.js"
+import { acceptsExpectedVersion, EXPECTED_VERSION_KEY } from "../safety/write-guard.js"
 
 /** One AND-chain of independent predicates over the registry decides the
  *  tool surface. Each axis contributes one predicate: the flag-gated groups
@@ -29,8 +33,13 @@ import { registerAssetTools } from "./tools/asset-tools.js"
  *  `readOnlyHint` annotation says they don't write — and the DISABLED_TOOLS
  *  per-tool list. Subtractive only: no predicate can re-enable a tool
  *  another predicate removed. */
-const isEntryEnabled = (entry: RegistryEntry, config: VaultConfig): boolean => {
+const isEntryEnabled = (
+  entry: RegistryEntry,
+  config: VaultConfig,
+  safety: SafetyServices | undefined,
+): boolean => {
   if (entry.group === "memory" && !config.memoryEnabled) return false
+  if (entry.group === "knowledge" && !safety?.config.knowledgeToolsEnabled) return false
   if (entry.group === "asset" && !config.fileToolsEnabled) return false
   if (config.readOnlyMode && !entry.annotations.readOnlyHint) return false
   if (config.disabledTools.has(entry.name)) return false
@@ -39,10 +48,23 @@ const isEntryEnabled = (entry: RegistryEntry, config: VaultConfig): boolean => {
 
 /** The set of tool names this config serves — shared by registration, the
  *  router's server metadata, and prompt gating so they cannot disagree. */
-export const computeEnabledToolNames = (config: VaultConfig): ReadonlySet<ToolName> => {
-  const enabledEntries = TOOL_REGISTRY.filter((entry) => isEntryEnabled(entry, config))
+export const computeEnabledToolNames = (
+  config: VaultConfig,
+  safety?: SafetyServices | undefined,
+): ReadonlySet<ToolName> => {
+  const enabledEntries = TOOL_REGISTRY.filter((entry) => isEntryEnabled(entry, config, safety))
   return new Set(enabledEntries.map((entry) => entry.name))
 }
+
+/** The optional input the write guard adds to every tool that changes an
+ *  existing path. */
+const EXPECTED_VERSION_SCHEMA = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+  )
 
 /** Binds the SDK server and the enabled set into the gate every group module
  *  registers through. See RegisterGatedTool for the contract. */
@@ -50,8 +72,9 @@ const createGatedRegisterTool = (params: {
   server: McpServer
   enabledToolNames: ReadonlySet<ToolName>
   search: Pick<SearchIndex, "trackForegroundWork">
+  safety: SafetyServices | undefined
 }): RegisterGatedTool => {
-  const { server, enabledToolNames, search } = params
+  const { server, enabledToolNames, search, safety } = params
 
   return (name, config, handler) => {
     const entry = TOOL_REGISTRY_BY_NAME.get(name)
@@ -64,17 +87,37 @@ const createGatedRegisterTool = (params: {
     // The index counts the call as in flight and returns the handler's own result; background
     // embedding waits while the count is above zero, for a few seconds at most per model call,
     // because model inference would share the one JavaScript thread with the call.
+    // The safety layer runs inside the foreground tracking, so its reads and
+    // snapshots count as part of the call.
+    const guardedHandler: typeof handler = safety
+      ? async (args, extra) => {
+          const identity = await safety.resolveIdentity(extra)
+          return safety.guard.run({
+            tool: name,
+            args,
+            identity,
+            invoke: async () => handler(args, extra),
+          })
+        }
+      : handler
+
     const trackedHandler: typeof handler = (args, extra) => {
       // The async wrapper turns a handler's synchronous result into a promise
-      return search.trackForegroundWork(async () => handler(args, extra))
+      return search.trackForegroundWork(async () => guardedHandler(args, extra))
     }
+
+    const guardAddsExpectedVersion =
+      safety !== undefined && safety.config.writeGuardMode !== "off" && acceptsExpectedVersion(name)
+    const inputSchema = guardAddsExpectedVersion
+      ? { ...config.inputSchema, [EXPECTED_VERSION_KEY]: EXPECTED_VERSION_SCHEMA }
+      : config.inputSchema
 
     // Type inference picks the raw shape for InputArgs; no tool has an output schema
     server.registerTool<ZodRawShapeCompat, ToolInputObject<typeof config.inputSchema>>(
       name,
       {
         ...config,
-        inputSchema: createStrictInputObject(config.inputSchema),
+        inputSchema: createStrictInputObject(inputSchema),
         annotations: entry.annotations,
       },
       trackedHandler,
@@ -95,6 +138,7 @@ const GROUP_REGISTRARS: readonly (readonly [
   ["daily-note", registerDailyNoteTools],
   ["task", registerTaskTools],
   ["asset", registerAssetTools],
+  ["knowledge", registerKnowledgeTools],
 ]
 
 export const registerTools = (params: {
@@ -104,8 +148,9 @@ export const registerTools = (params: {
   pdfExtractor: PdfExtractor
   logger: Logger
   config: VaultConfig
+  safety?: SafetyServices | undefined
 }): void => {
-  const enabledToolNames = computeEnabledToolNames(params.config)
+  const enabledToolNames = computeEnabledToolNames(params.config, params.safety)
   const availability = createToolAvailability(enabledToolNames)
   const context: ToolRegistrationContext = {
     ...availability,
@@ -117,12 +162,14 @@ export const registerTools = (params: {
       server: params.server,
       enabledToolNames,
       search: params.search,
+      safety: params.safety,
     }),
     vaultPath: params.vaultPath,
     search: params.search,
     pdfExtractor: params.pdfExtractor,
     logger: params.logger,
     config: params.config,
+    safety: params.safety,
   }
 
   const groupHasEnabledTools = (group: ToolGroup): boolean => {

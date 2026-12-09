@@ -162,6 +162,11 @@
             "default": false,
             "description": "When true, also remove parent folders the delete leaves empty. Default false.",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -206,6 +211,11 @@
             "type": "string",
             "minLength": 1,
             "description": "Exact entry text, without the \"- **YYYY-MM-DD**: \" prefix or bullet."
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -243,6 +253,11 @@
             "default": false,
             "description": "When true, also remove parent folders the delete leaves empty. Default false.",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -287,6 +302,11 @@
             "default": false,
             "description": "If an anchor matches more than one line, delete using the first match instead of erroring (default: false — ambiguity is an error).",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -300,6 +320,49 @@
         "readOnlyHint": false,
         "destructiveHint": true,
         "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "vault_find_context",
+      "title": "Find Context",
+      "description": "Gather everything relevant to a topic in one call, before answering from the vault or changing it: the rules note (AGENTS.md) with its version, the best matching notes with versions, snippets and backlinks, matching memory entries, the folder the topic most likely belongs in, and optionally the full text of the top notes.\n\nExample: vault_find_context({ query: \"moving to Berlin\" })\nExample: vault_find_context({ query: \"project Atlas decisions\", include_content: 2 })\n\nWhen to use: First step of any knowledge task — before deciding whether to CREATE, UPDATE or APPEND, and before answering a question from the vault. Notes returned with include_content count as read, so they can be changed right after.\n\nReturns: JSON with query, rules_note ({ path, version } or null), notes (path, title, folder, type, tags, snippet, modified, version, backlinks), and when present contents (path, version, content), memory, likely_folder and shared_tags.\n\nErrors:\n- \"search index error\" style messages — retry; the index may still be building",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Topic, question or keywords"
+          },
+          "limit": {
+            "default": 8,
+            "description": "Max notes (default 8)",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "include_content": {
+            "default": 0,
+            "description": "Return the full text of this many top notes (0-3, default 0)",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       },
       "execution": {
@@ -1032,6 +1095,11 @@
             "default": false,
             "description": "When true, also remove parent folders the move leaves empty. Default false.",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -1072,6 +1140,11 @@
             "default": false,
             "description": "When true, also remove parent folders of old_path that the move leaves empty. Default false.",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -1132,6 +1205,11 @@
           "include_children": {
             "description": "When true, allows replace to overwrite a section that contains child headings.",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -1319,6 +1397,11 @@
             "default": false,
             "description": "Replace all occurrences (default: false — replaces first occurrence only)",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -1370,12 +1453,52 @@
             "default": false,
             "description": "If an anchor matches more than one line, use the first match instead of erroring (default: false — ambiguity is an error).",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
           "path",
           "start_anchor",
           "content"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "vault_restore_version",
+      "title": "Restore Note Version",
+      "description": "List the earlier versions the server kept of a note, or put one back. The server keeps a copy before every write it makes (a delete included), so a note changed or deleted by mistake can be recovered. Restoring keeps the current content as a new version first.\n\nExample: vault_restore_version({ path: \"02 - Projekte/Atlas.md\" }) — list versions\nExample: vault_restore_version({ path: \"02 - Projekte/Atlas.md\", history_id: 42 }) — restore one\n\nWhen to use: The user wants an earlier state of a note back, or a write went wrong. List first, show the user the choices, restore only the version they pick.\n\nReturns: Without history_id, JSON with path, current_version and versions (history_id, saved_at, by, tool, version, bytes), newest first. With history_id, JSON with path, restored_history_id, version and previous_history_id.\n\nErrors:\n- \"only notes can be restored here\" — the path must end in .md\n- \"history #… is not a version of …\" — list the versions and pick an id from that list",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Vault-relative note path ending in .md"
+          },
+          "history_id": {
+            "description": "Version to restore; omit to list versions",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "path"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false
@@ -1667,6 +1790,135 @@
       }
     },
     {
+      "name": "vault_update_knowledge_apply",
+      "title": "Apply Knowledge Update",
+      "description": "Step 2 of 2: apply a stored knowledge plan. Plans come from vault_update_knowledge_propose. Nothing is written if any target note changed since the proposal. Each change keeps the earlier version in history, is read back and verified, and is logged with who made it. Notes get updated, updated_by and the writer's tag when the server stamps writers.\n\nExample: vault_update_knowledge_apply({ plan_id: \"…\", user_confirmed: true })\n\nWhen to use: Right after proposing, once the user has seen the preview — and said yes, when the plan requires confirmation. Never set user_confirmed without the user's explicit agreement in this conversation.\n\nReturns: JSON with plan_id, status (applied or failed) and report: one entry per change with outcome, version_after, history_id (for vault_restore_version) and any verify problem. Report it to the user.\n\nErrors:\n- \"plan not found\" / \"expired\" / \"already applied\" / \"proposed by another client\" — propose again\n- \"this plan needs the user's explicit yes\" — ask the user, then apply with user_confirmed: true\n- \"version conflict, nothing was changed\" — read the notes again and propose a new plan",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "plan_id returned when the plan was proposed"
+          },
+          "user_confirmed": {
+            "default": false,
+            "description": "True only after the user explicitly agreed to this plan",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plan_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
+      "name": "vault_update_knowledge_propose",
+      "title": "Propose Knowledge Update",
+      "description": "Step 1 of 2 for saving knowledge: check a set of changes against the vault and store them as a plan, without writing anything. Each change is checked now (target exists or not, old_text occurs exactly once, no secrets, possible duplicates) and pinned to the note's current version.\n\nExample: vault_update_knowledge_propose({ summary: \"Record decision on hosting\", changes: [{ action: \"APPEND\", path: \"Decisions.md\", content: \"- 2026-12-05: keep the current host\", reason: \"new decision\" }] })\n\nWhen to use: Whenever new knowledge should be saved — follow AGENTS.md. Prefer UPDATE or APPEND on an existing note over CREATE; use IGNORE to record that something is deliberately not saved.\n\nReturns: JSON with plan_id, expires_at (one hour), requires_user_confirmation, confirmation_reasons, warnings and a preview. Show the preview to the user. When requires_user_confirmation is true, ask for an explicit yes before applying.\n\nErrors:\n- \"plan rejected: …\" — lists every failed check (missing note, old_text not unique, note exists, memory folder, secret found); fix the changes and propose again",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "description": "One line describing the whole update"
+          },
+          "changes": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "CREATE",
+                    "UPDATE",
+                    "APPEND",
+                    "DELETE",
+                    "IGNORE"
+                  ],
+                  "description": "CREATE a new note, UPDATE text or properties, APPEND content, DELETE a note, or IGNORE (record why nothing is saved)"
+                },
+                "path": {
+                  "description": "Vault-relative note path ending in .md (optional for IGNORE)",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Why this change, in one sentence; shown to the user"
+                },
+                "body": {
+                  "description": "CREATE: the note body",
+                  "type": "string"
+                },
+                "properties": {
+                  "description": "CREATE: properties of the new note. UPDATE: properties to merge (null removes a key)",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                "old_text": {
+                  "description": "UPDATE: exact text to replace; must occur once",
+                  "type": "string"
+                },
+                "new_text": {
+                  "description": "UPDATE: replacement for old_text",
+                  "type": "string"
+                },
+                "content": {
+                  "description": "APPEND: text to add",
+                  "type": "string"
+                },
+                "heading": {
+                  "description": "APPEND: add at the end of this heading's section instead of the note's end",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Changes, applied in this order"
+          }
+        },
+        "required": [
+          "summary",
+          "changes"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      }
+    },
+    {
       "name": "vault_update_memory",
       "title": "Update Memory",
       "description": "Append a dated entry to a section of a memory file in About Me/. Memory files are append-only by default: when a preference changes, append the new state (newest wins) rather than deleting the old one. A file may declare `entry-policy: living` in its properties (surfaced by vault_list_memory_files) — a current-state file where pruning expired entries with vault_delete_memory is expected maintenance.\n\nExample: vault_update_memory({ file: \"Opinions\", section: \"Code patterns (newest first)\", entry: \"Prefer immutable data structures\" })\nExample: vault_update_memory({ file: \"Routines\", section: \"Daily/weekly rhythm (newest first)\", entry: \"Gym Mon/Wed at 6am\", options: { date: \"2026-10-01\", position: \"bottom\" } }) — a backdated entry placed below the existing ones\n\nWhen to use: Recording a new preference, principle, opinion, or fact about the user. Call vault_list_memory_files first and reuse existing file and section names so entries stay grouped.\nPrefer vault_write_note for creating non-memory notes.\n\nParameters:\n- options.date only sets the bullet's date; placement follows options.position, never the date.\n\nBehavior:\n- An exact duplicate (same date + text in the same section) is a no-op, so retrying a timed-out call is safe.\n- A missing file or section is created automatically.\n\nObsidian syntax: Entry text is Obsidian Flavored Markdown. Watch for: #word = tag, [[ = wikilink. Escape with \\# or backticks when unintentional.\n\nErrors:\n- \"entry must be a single line\" / \"section must be a single line\" — the message names the fix.\n- \"date must be a real ISO calendar date\" — pass options.date as an existing calendar date in bare YYYY-MM-DD form, not a timestamp.\n- \"entry contains a control character\" / \"section contains a control character\" — remove the character the message names.\n- \"memory file must not start with a dot\" / \"… must be a bare name without path separators\" / \"… must be named without .md\" — each message names the part of the name to drop\n- \"section not created: … is nearly identical to existing section …\" — pass the exact existing heading (listed in the error) to append there, or choose a clearly different name for a new section.\n- \"cannot read memory file …\" — the file can't be read: check file against vault_list_memory_files and shorten an over-long name; otherwise ask the vault's owner to fix its permissions\n- \"cannot write memory file …: that path is not a file\" — a folder already has this name; choose another file name\n- \"ENAMETOOLONG: …\" or another filesystem error — the message says what to do\n- \"cannot create memory folder …\" — a file, or the folder in another letter case, is in its place; ask the vault's owner to rename it\n- \"memory file …: the note would open with a properties block …\" — saving would turn the file's opening lines into a properties block the server can't keep; the error says how to avoid it\n\nReturns: \"Added entry to About Me/<file>.md → ## <section>\", plus a note to fill in the placeholder scope callout when the file is new; an exact duplicate returns \"Entry already exists in About Me/<file>.md → ## <section> — nothing was written.\"",
@@ -1753,6 +2005,11 @@
             "default": false,
             "description": "Replace instead of merging (default: false).",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -2028,6 +2285,11 @@
             "default": false,
             "description": "Allow replacing an existing file (default: false).",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -2076,6 +2338,11 @@
             "default": false,
             "description": "Allow overwriting an existing note (default: false).",
             "type": "boolean"
+          },
+          "expected_version": {
+            "description": "Version you last read (from a read result's version line). If the note changed since, the write is refused instead of overwriting the newer text.",
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [

@@ -19,7 +19,8 @@ import { createOAuthProvider } from "./oauth/oauth-provider.js"
 import { createOAuthRoutes } from "./oauth/oauth-routes.js"
 import { createMcpRouter } from "./mcp-core/mcp-router.js"
 import { renderSetupPage } from "./setup/setup-page.js"
-import { loadConfig, type VaultConfig } from "./config.js"
+import { loadConfig, loadSafetyConfig, type VaultConfig } from "./config.js"
+import { createSafetyServices } from "./safety/safety-services.js"
 import { logger } from "../logger.js"
 import { createClientIpResolver } from "../auth.js"
 import { createErrorMiddleware } from "../http-error-middleware.js"
@@ -258,6 +259,28 @@ export const startServer = async (): Promise<void> => {
       logger,
     })
 
+    const safetyConfig = loadSafetyConfig()
+    const clientsStore = oauthProvider.provider.clientsStore
+    // Beside the search index, so the history and audit outlive the container
+    // on the same volume.
+    const safety = createSafetyServices({
+      config: safetyConfig,
+      dbPath: `${dirname(searchDbPath)}/safety.db`,
+      vaultPath,
+      memoryDir: config.memoryDir,
+      lookupClientName: async (clientId) => {
+        const client = await clientsStore.getClient(clientId)
+        return client?.client_name
+      },
+      logger,
+    })
+    logger.info("safety layer ready", {
+      writeGuardMode: safetyConfig.writeGuardMode,
+      deleteMode: safetyConfig.deleteMode,
+      knowledgeToolsEnabled: safetyConfig.knowledgeToolsEnabled,
+      rulesNotePath: safetyConfig.rulesNotePath,
+    })
+
     const app = express()
     // First, so a response that later middleware ends early, such as an error
     // or a redirect, carries the headers too.
@@ -325,6 +348,7 @@ export const startServer = async (): Promise<void> => {
         config,
         resolveClientIp,
         failedAuthLimiterEnabled,
+        safety,
       }),
     )
 
