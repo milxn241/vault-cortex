@@ -10,6 +10,7 @@ import {
   toPlainSpaces,
 } from "./obsidian-markdown/vault-paths.js"
 import { logger } from "../logger.js"
+import { parseEncryptionKey } from "../utils/aes-gcm-seal.js"
 import { stripTrailingSlashes } from "../utils/strip-trailing-slashes.js"
 import { isToolName } from "./mcp-core/tool-registry.js"
 import type { ToolName } from "./mcp-core/tool-registry.js"
@@ -468,5 +469,80 @@ export const loadSafetyConfig = (
     rulesNotePath,
     stampWriter,
     changeLogPath,
+  })
+}
+
+/** The health module's settings; loadHealthConfig returns null while
+ *  HEALTH_ENABLED is off. */
+export type HealthConfig = Readonly<{
+  /** The WHOOP app's credentials, from the WHOOP developer dashboard. Set via
+   *  WHOOP_CLIENT_ID and WHOOP_CLIENT_SECRET. */
+  whoopClientId: string
+  whoopClientSecret: string
+  /** The AES-256 key that seals health.db's values and the WHOOP token file.
+   *  Set via HEALTH_ENCRYPTION_KEY: 32 random bytes in base64. */
+  encryptionKey: Buffer
+  /** The vault folder the health notes go in. Set via HEALTH_FOLDER. */
+  healthFolder: string
+  /** Minutes between two WHOOP syncs. Set via HEALTH_SYNC_INTERVAL_MINUTES. */
+  syncIntervalMinutes: number
+  /** WHOOP's API origin. Set via WHOOP_BASE_URL, which tests point at a
+   *  local stand-in. */
+  whoopBaseUrl: string
+}>
+
+/** The health encryption key, checked at boot so a wrong key fails the start
+ *  instead of the first sync. */
+const readHealthEncryptionKey = (encodedKey: string): Buffer => {
+  try {
+    return parseEncryptionKey(encodedKey)
+  } catch (error) {
+    throw new Error(
+      'env-var: "HEALTH_ENCRYPTION_KEY" must be 32 random bytes in base64, as `openssl rand -base64 32` prints them',
+      { cause: error },
+    )
+  }
+}
+
+export const loadHealthConfig = (
+  env: Record<string, string | undefined> = process.env,
+): HealthConfig | null => {
+  const healthEnabled = envVar.from(env).get("HEALTH_ENABLED").default("false").asBool()
+
+  if (!healthEnabled) return null
+
+  const whoopClientId = envVar.from(env).get("WHOOP_CLIENT_ID").required().asString().trim()
+  const whoopClientSecret = envVar.from(env).get("WHOOP_CLIENT_SECRET").required().asString().trim()
+  const encryptionKey = readHealthEncryptionKey(
+    envVar.from(env).get("HEALTH_ENCRYPTION_KEY").required().asString(),
+  )
+
+  const healthFolder = vaultFolderName.parse(
+    envVar.from(env).get("HEALTH_FOLDER").default("08 - Gesundheit").asString().trim(),
+  )
+
+  // Two hours keeps the notes current through the day; WHOOP scores a night
+  // once, shortly after waking.
+  const syncIntervalMinutes = envVar
+    .from(env)
+    .get("HEALTH_SYNC_INTERVAL_MINUTES")
+    .default("120")
+    .asIntPositive()
+
+  if (syncIntervalMinutes === 0) {
+    throw new Error('env-var: "HEALTH_SYNC_INTERVAL_MINUTES" must be greater than 0')
+  }
+
+  const whoopBaseUrl = stripTrailingSlashes(
+    envVar.from(env).get("WHOOP_BASE_URL").default("https://api.prod.whoop.com").asUrlString(),
+  )
+
+  return Object.freeze({
+    whoopClientId,
+    whoopClientSecret,
+    encryptionKey,
+    healthFolder,
+    syncIntervalMinutes,
+    whoopBaseUrl,
   })
 }

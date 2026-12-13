@@ -97,6 +97,7 @@ src/
       prompts/ # One <name>-prompt module per prompt (vault-orientation, memory-review, daily-review), plus prompt-helpers
     search/ # SQLite FTS5, hybrid search, file watching, embedding: search-index, search-queries, fts-query, hybrid-search, search-helpers, rrf, embedder, reranker, search-models, chunker, file-watcher, body-tag-parser + body-tag-worker (body tags parsed in a worker thread)
     oauth/ # OAuth 2.1: oauth-provider, oauth-routes, authorize-guard, consent-page, unknown-client-page
+    health/ # Optional WHOOP module (HEALTH_ENABLED): whoop-api, whoop-client, whoop-oauth, whoop-token-store, whoop-sync, whoop-routes + whoop-pages, health-store, health-state, health-days, health-notes, and health-services, which wires them
     setup/ # Setup mode (browser sign-in to Obsidian Sync while the :remote image has no working token): setup-server (entry), setup-routes, setup-page, obsidian-api, vault-key, sync-token-store
 ```
 

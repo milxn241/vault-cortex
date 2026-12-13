@@ -19,8 +19,9 @@ import { createOAuthProvider } from "./oauth/oauth-provider.js"
 import { createOAuthRoutes } from "./oauth/oauth-routes.js"
 import { createMcpRouter } from "./mcp-core/mcp-router.js"
 import { renderSetupPage } from "./setup/setup-page.js"
-import { loadConfig, loadSafetyConfig, type VaultConfig } from "./config.js"
+import { loadConfig, loadHealthConfig, loadSafetyConfig, type VaultConfig } from "./config.js"
 import { createSafetyServices } from "./safety/safety-services.js"
+import { createHealthServices } from "./health/health-services.js"
 import { logger } from "../logger.js"
 import { createClientIpResolver } from "../auth.js"
 import { createErrorMiddleware } from "../http-error-middleware.js"
@@ -29,6 +30,7 @@ import { urlHasCredentials } from "../utils/url-has-credentials.js"
 import { securityHeaders } from "../utils/security-headers.js"
 import { stripTrailingSlashes } from "../utils/strip-trailing-slashes.js"
 import env from "env-var"
+import { Duration } from "luxon"
 
 type ShutdownResources = {
   httpServer: { close: (callback: () => void) => void }
@@ -124,6 +126,8 @@ const MIN_UNGUESSABLE_TOKEN_LENGTH = 32
 /** Exported for the startup-failure tests; the entry-point guard below keeps a test import from starting it. */
 export const startServer = async (): Promise<void> => {
   const config = loadConfig()
+  // Read before the index build, so a missing WHOOP setting fails the boot at once.
+  const healthConfig = loadHealthConfig()
   // Trim so a stray trailing space or newline on MCP_AUTH_TOKEN in .env
   // can't silently break every auth attempt — a valid token has no
   // surrounding whitespace.
@@ -325,6 +329,24 @@ export const startServer = async (): Promise<void> => {
         logger,
       }),
     )
+
+    // The WHOOP sign-in pages are open like the OAuth routes: the connect
+    // form checks the server token itself.
+    const health = createHealthServices({
+      config: healthConfig,
+      dataDir: dirname(searchDbPath),
+      vaultPath,
+      serverUrl,
+      authToken,
+      readOnlyMode: config.readOnlyMode,
+      dailyNotesEnvSettings: { folder: config.dailyNotesFolder, format: config.dailyNotesFormat },
+      changeLogPath: safetyConfig.changeLogPath,
+      safety,
+      resolveClientIp,
+      logger,
+    })
+
+    if (health) app.use(health.routes)
     // A generated token (every documented install path makes one) cannot be
     // guessed, and a limiter that refuses requests before checking the token
     // lets anyone sharing the owner's client IP lock the owner's clients out.
@@ -391,6 +413,13 @@ export const startServer = async (): Promise<void> => {
         })
       }
     }
+
+    // After listen, like the trash sweep: the first WHOOP sync waits a little
+    // and never delays /healthz.
+    health?.sync.startSchedule(
+      Duration.fromObject({ minutes: health.config.syncIntervalMinutes }),
+      logger,
+    )
 
     // Retention sweep: unlinks expired files on a daily schedule.
     const { trashRetentionDays } = config

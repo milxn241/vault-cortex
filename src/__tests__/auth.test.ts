@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest"
 import {
   canonicalResourceUri,
   createClientIpResolver,
+  matchesPastedServerToken,
   mcpResourceUrl,
   safeEqual,
   parseBearer,
@@ -136,6 +137,21 @@ describe("safeEqual", () => {
   it("handles empty strings", () => {
     expect(safeEqual("", "")).toBe(true)
     expect(safeEqual("", "notempty")).toBe(false)
+  })
+})
+
+describe("matchesPastedServerToken", () => {
+  it.each([
+    { label: "the token as it is", pastedToken: "local-dev-token", matches: true },
+    {
+      label: "a token wrapped across lines",
+      pastedToken: " local-dev\n-token\r\n ",
+      matches: true,
+    },
+    { label: "another token", pastedToken: "local-dev-tokem", matches: false },
+    { label: "only whitespace", pastedToken: " \n ", matches: false },
+  ])("reads $label as matching: $matches", ({ pastedToken, matches }) => {
+    expect(matchesPastedServerToken(pastedToken, "local-dev-token")).toBe(matches)
   })
 })
 

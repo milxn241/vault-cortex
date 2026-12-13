@@ -15,6 +15,7 @@ Cursor, OpenCode — can read, write, and search your vault from anywhere.
 - [MCP Tools](#mcp-tools) — [Vault read/write](#vault-readwrite) · [Search](#search) · [Properties](#property-discovery--daily-notes) · [Memory](#memory) · [Link queries](#link-queries) · [Files](#files) · [Tasks](#tasks)
 - [MCP Prompts](#mcp-prompts)
 - [Safety Layer](#safety-layer)
+- [Health Data](#health-data)
 - [Hybrid Search](#hybrid-search)
 - [Infrastructure](#infrastructure) — [Auth](#auth-oauth-21--defense-in-depth) · [Container Startup](#container-startup) · [Data Integrity](#data-integrity)
 - [Cost](#cost)
@@ -610,6 +611,40 @@ the rules hold for every client without depending on the model's discipline.
   `change-log.ts` (one line per applied plan above the log's newest entry,
   snapshotted and audited; skipped when the plan edits the log itself) and
   `version-restore.ts`.
+
+## Health Data
+
+`src/vault-mcp/health/` is an optional module (`HEALTH_ENABLED`) that
+connects one WHOOP account and turns its data into day notes.
+`health-services.ts` builds it once per process.
+
+- **Sign-in** — `whoop-routes.ts` serves the connect form (server token and
+  consent), starts WHOOP's OAuth 2.0 Authorization Code flow with a
+  single-use `state`, exchanges the code (`whoop-oauth.ts`) and stores the
+  consent with its time.
+- **Tokens** — `whoop-token-store.ts` keeps the token pair sealed in
+  `whoop-tokens.json`. WHOOP rotates the refresh token on every refresh, so
+  refreshes run one at a time and the new pair is saved before it is used;
+  a refused refresh marks the connection as needing a new sign-in.
+- **Fetch** — `whoop-client.ts` pages through the v2 collections (cycles,
+  recoveries, sleeps, workouts), waits as long as a 429 asks, and reads the
+  body measurement.
+- **Store** — `health-store.ts` keeps each record sealed in `health.db`,
+  reports which records changed, and refuses a key that did not seal it.
+- **Days** — `health-days.ts` dates each WHOOP cycle by the waking day it
+  covers, in the record's own `timezone_offset`, so a day holds the night
+  before it (sleep, recovery) and that day's strain and workouts.
+- **Notes** — `health-notes.ts` renders a day's properties and its `Whoop`
+  section, which ends at a `%%` comment so the owner's text below it
+  survives every rewrite.
+- **Sync** — `whoop-sync.ts` runs on a timer (`HEALTH_SYNC_INTERVAL_MINUTES`)
+  and right after a sign-in, one run at a time:
+  1. the first run imports the full history; later runs fetch the last 4
+     days, because WHOOP rescores recent records;
+  2. every run renders all days and writes only those whose rendered text
+     changed since its last write (an HMAC fingerprint);
+  3. each write takes a history snapshot and an audit row as writer
+     `whoop`, and the history import adds one change-log line.
 
 ## Hybrid Search
 

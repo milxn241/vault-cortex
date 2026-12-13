@@ -1,0 +1,107 @@
+/** The WHOOP connection over real HTTP: a server booted with HEALTH_ENABLED
+ *  serves the sign-in pages, takes WHOOP's answer from a local stand-in, and
+ *  writes the first day note from the sync the sign-in starts. */
+
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
+import { readdir, readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { DateTime } from "luxon"
+import { startFakeWhoopServer } from "../../vault-mcp/health/__tests__/helpers/fake-whoop-server.js"
+import type { FakeWhoopServer } from "../../vault-mcp/health/__tests__/helpers/fake-whoop-server.js"
+import {
+  buildCycle,
+  buildRecovery,
+} from "../../vault-mcp/health/__tests__/helpers/whoop-fixtures.js"
+import {
+  AUTH_TOKEN,
+  EXPECTED_SECURITY_HEADERS,
+  freePort,
+  readSecurityHeaders,
+  startServer,
+} from "./test-harness.js"
+
+vi.setConfig({ testTimeout: 20_000 })
+
+// 32 bytes of 0x02, base64-encoded: a fixture, never a real key.
+const ENCRYPTION_KEY = Buffer.alloc(32, 2).toString("base64")
+
+// The sync starts in the background after the sign-in and reads two
+// collections pages; a loaded runner needs more than vi.waitFor's default.
+const SYNC_WAIT = { timeout: 15_000, interval: 100 }
+
+// Last night, 22:41 UTC, so the day note lands on today's UTC date.
+const NIGHT_START = DateTime.now()
+  .toUTC()
+  .minus({ days: 1 })
+  .set({ hour: 22, minute: 41, second: 0, millisecond: 0 })
+const DAY_DATE = NIGHT_START.plus({ days: 1 }).toFormat("yyyy-MM-dd")
+const DAY_NOTE_PATH = `08 - Gesundheit/Whoop/${DAY_DATE.slice(0, 4)}/${DAY_DATE} Whoop.md`
+
+let whoop: FakeWhoopServer
+let server: Awaited<ReturnType<typeof startServer>>
+let baseUrl: string
+
+beforeAll(async () => {
+  whoop = await startFakeWhoopServer()
+  whoop.setCollection("/v2/cycle", [
+    buildCycle({ id: 1, start: NIGHT_START.toFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"), offset: "Z" }),
+  ])
+  whoop.setCollection("/v2/recovery", [buildRecovery({ cycleId: 1, score: 58 })])
+
+  server = await startServer(await freePort(), {
+    HEALTH_ENABLED: "true",
+    WHOOP_CLIENT_ID: "client-123",
+    WHOOP_CLIENT_SECRET: "test-secret",
+    HEALTH_ENCRYPTION_KEY: ENCRYPTION_KEY,
+    WHOOP_BASE_URL: whoop.baseUrl,
+  })
+  baseUrl = `http://127.0.0.1:${server.port}`
+})
+
+afterAll(async () => {
+  await server.cleanup()
+  await whoop.close()
+})
+
+describe("WHOOP connection over HTTP", () => {
+  it("serves the privacy page without a sign-in, with the security headers", async () => {
+    const response = await fetch(`${baseUrl}/privacy`)
+
+    expect(response.status).toBe(200)
+    expect(readSecurityHeaders(response)).toEqual(EXPECTED_SECURITY_HEADERS)
+  })
+
+  it("connects WHOOP and writes the first day note", async () => {
+    const connectResponse = await fetch(`${baseUrl}/whoop/connect`, {
+      method: "POST",
+      body: new URLSearchParams({ token: AUTH_TOKEN, consent: "yes" }),
+      redirect: "manual",
+    })
+    const authorizeUrl = URL.parse(connectResponse.headers.get("location") ?? "")
+    expect(connectResponse.status).toBe(303)
+    expect(authorizeUrl?.searchParams.get("redirect_uri")).toBe(`${baseUrl}/whoop/callback`)
+
+    const callbackQuery = new URLSearchParams({
+      code: "code-1",
+      state: authorizeUrl?.searchParams.get("state") ?? "",
+    })
+    const callbackResponse = await fetch(`${baseUrl}/whoop/callback?${callbackQuery}`)
+    expect(callbackResponse.status).toBe(200)
+
+    const dayNote = await vi.waitFor(
+      () => readFile(join(server.vaultPath, DAY_NOTE_PATH), "utf8"),
+      SYNC_WAIT,
+    )
+    expect(dayNote).toContain("recovery: 58\n")
+    expect(dayNote).toContain("- Erholung: 58 %")
+  })
+
+  it("keeps the WHOOP tokens and data sealed outside the vault", async () => {
+    const dataFiles = await readdir(server.dataDir)
+    const tokenFileText = await readFile(join(server.dataDir, "whoop-tokens.json"), "utf8")
+
+    expect(dataFiles).toEqual(expect.arrayContaining(["health.db", "whoop-tokens.json"]))
+    expect(tokenFileText).toMatch(/^v1\.[\w-]+\.[\w-]+\.[\w-]+$/)
+    expect(tokenFileText).not.toContain("access-")
+  })
+})

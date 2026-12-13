@@ -206,6 +206,7 @@ export default defineConfig(
                 "**/mcp-core/**",
                 "**/oauth/**",
                 "**/setup/**",
+                "**/health/**",
                 "**/config.js",
                 "**/server.js",
                 ...SRC_INFRASTRUCTURE_MODULES,
@@ -273,7 +274,13 @@ export default defineConfig(
         {
           patterns: [
             {
-              group: ["**/search/**", "**/mcp-core/**", "**/oauth/**", "**/setup/**"],
+              group: [
+                "**/search/**",
+                "**/mcp-core/**",
+                "**/oauth/**",
+                "**/setup/**",
+                "**/health/**",
+              ],
               allowTypeImports: true,
               message:
                 "vault-operations/ builds on parsers and utils only — no runtime imports of search/, mcp-core/, oauth/, or setup/ (AGENTS.md → Module layering)",
@@ -294,7 +301,13 @@ export default defineConfig(
         {
           patterns: [
             {
-              group: ["**/vault-operations/**", "**/mcp-core/**", "**/oauth/**", "**/setup/**"],
+              group: [
+                "**/vault-operations/**",
+                "**/mcp-core/**",
+                "**/oauth/**",
+                "**/setup/**",
+                "**/health/**",
+              ],
               allowTypeImports: true,
               message:
                 "search/ builds on parsers and utils only — no runtime imports of vault-operations/, mcp-core/, oauth/, or setup/ (AGENTS.md → Module layering)",

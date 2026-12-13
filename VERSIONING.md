@@ -64,9 +64,10 @@ These change only in a major release:
   `8000`, the volume paths (`/vault` and `/data`, plus
   `/home/obsidian/.config` for Sync state in `:remote`, or one
   `STORAGE_ROOT` volume), the `PUID`/`PGID` settings of the `:remote`
-  image, and the HTTP routes: `/mcp`, `/healthz`, `/setup`, and the OAuth
+  image, and the HTTP routes: `/mcp`, `/healthz`, `/setup`, the OAuth
   routes `/authorize`, `/token`, `/register`, `/revoke`, `/oauth/decide`
-  and the `/.well-known/` discovery documents
+  and the `/.well-known/` discovery documents, and with `HEALTH_ENABLED=true`
+  `/whoop/connect`, `/whoop/callback` and `/privacy`
 - **CLI** — command names, flags, the files `init` writes and where it
   writes them, and the minimum Node.js version
 - **Vault conventions the server reads and writes** — memory files (dated

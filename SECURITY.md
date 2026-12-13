@@ -18,6 +18,10 @@ notes below describe what the maintainer uses.
 - **Express server** — handles MCP protocol messages, OAuth flows, and the
   consent page. On the `:remote` image it also serves the `/setup` sign-in
   page in setup mode (see [Setup mode](#setup-mode-remote-image))
+- **WHOOP connection (optional)** — with `HEALTH_ENABLED=true` the server
+  also serves `/whoop/connect`, `/whoop/callback` and `/privacy`, signs in to
+  the owner's WHOOP account over OAuth 2.0 and fetches their health data on a
+  schedule (see [WHOOP connection](#whoop-connection))
 - **SQLite** — FTS5 search index and OAuth token persistence. User-supplied
   search queries are parameterized, not interpolated
 - **File system access** — vault reads and writes. Path traversal is blocked
@@ -427,6 +431,34 @@ error:
   and a denied consent with a page, never with a redirect to the client's
   registered address, so a link or form on this server's domain cannot
   send a visitor to a site a client registered
+
+### WHOOP connection
+
+With `HEALTH_ENABLED=true`, `/whoop/connect` and `/whoop/callback` need no
+sign-in, so the form checks the server token itself and the callback accepts
+only a sign-in this server started:
+
+- **Token-checked** — `POST /whoop/connect` needs `MCP_AUTH_TOKEN` and the
+  owner's ticked consent, and allows 5 submissions per minute per client IP,
+  bounding guesses of the token
+- **Single-use state** — each sign-in gets 32 random bytes of `state`, held
+  for 10 minutes and at most 10 at a time. The callback refuses an unknown,
+  used or expired `state`, so a forged callback cannot connect another WHOOP
+  account
+- **Sealed at rest** — the WHOOP tokens (`whoop-tokens.json`, mode 0600) and
+  the stored data (`health.db`) sit in `/data` beside the search index,
+  outside the vault. Every value is sealed with AES-256-GCM under
+  `HEALTH_ENCRYPTION_KEY`, note paths and fingerprints are stored as
+  HMAC-SHA-256 hashes, and the server refuses to start with a key that does
+  not open the stored data
+- **Not cached** — every `/whoop/` and `/privacy` response carries
+  `Cache-Control: no-store`
+- **Client secret** — `WHOOP_CLIENT_SECRET` is read from the environment and
+  sent only to WHOOP's token endpoint, never written to a file, a log or a
+  response
+
+The day notes the sync writes are vault notes, protected like the rest of the
+vault.
 
 ### MCP endpoint
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, onTestFinished } from "vitest"
-import { loadConfig } from "../config.js"
+import { EnvVarError } from "env-var"
+import { loadConfig, loadHealthConfig } from "../config.js"
 import { logger } from "../../logger.js"
 
 const EMPTY_ENV: Record<string, string | undefined> = {}
@@ -828,5 +829,77 @@ describe("loadConfig", () => {
         "/config/state.db",
       )
     })
+  })
+})
+
+describe("loadHealthConfig", () => {
+  // 32 bytes of 0x01, base64-encoded: a fixture, never a real key.
+  const ENCRYPTION_KEY = Buffer.alloc(32, 1).toString("base64")
+  const ENABLED_ENV = {
+    HEALTH_ENABLED: "true",
+    WHOOP_CLIENT_ID: "client-123",
+    WHOOP_CLIENT_SECRET: "test-secret",
+    HEALTH_ENCRYPTION_KEY: ENCRYPTION_KEY,
+  }
+
+  it("is off unless HEALTH_ENABLED is true", () => {
+    expect([loadHealthConfig({}), loadHealthConfig({ HEALTH_ENABLED: "false" })]).toEqual([
+      null,
+      null,
+    ])
+  })
+
+  it("reads the settings with their defaults", () => {
+    expect(loadHealthConfig(ENABLED_ENV)).toEqual({
+      whoopClientId: "client-123",
+      whoopClientSecret: "test-secret",
+      encryptionKey: Buffer.alloc(32, 1),
+      healthFolder: "08 - Gesundheit",
+      syncIntervalMinutes: 120,
+      whoopBaseUrl: "https://api.prod.whoop.com",
+    })
+  })
+
+  it("reads a set folder, interval and API origin", () => {
+    const healthConfig = loadHealthConfig({
+      ...ENABLED_ENV,
+      HEALTH_FOLDER: "Health/",
+      HEALTH_SYNC_INTERVAL_MINUTES: "30",
+      WHOOP_BASE_URL: "http://127.0.0.1:9000/",
+    })
+
+    expect([
+      healthConfig?.healthFolder,
+      healthConfig?.syncIntervalMinutes,
+      healthConfig?.whoopBaseUrl,
+    ]).toEqual(["Health", 30, "http://127.0.0.1:9000"])
+  })
+
+  it.each([
+    { variable: "WHOOP_CLIENT_ID" },
+    { variable: "WHOOP_CLIENT_SECRET" },
+    { variable: "HEALTH_ENCRYPTION_KEY" },
+  ])("requires $variable once health is on", ({ variable }) => {
+    const env: Record<string, string | undefined> = { ...ENABLED_ENV, [variable]: undefined }
+
+    expect(() => loadHealthConfig(env)).toThrow(
+      new EnvVarError(`"${variable}" is a required variable, but it was not set`),
+    )
+  })
+
+  it("refuses a key that is not 32 bytes", () => {
+    const env = { ...ENABLED_ENV, HEALTH_ENCRYPTION_KEY: Buffer.alloc(16, 1).toString("base64") }
+
+    expect(() => loadHealthConfig(env)).toThrow(
+      new Error(
+        'env-var: "HEALTH_ENCRYPTION_KEY" must be 32 random bytes in base64, as `openssl rand -base64 32` prints them',
+      ),
+    )
+  })
+
+  it("refuses a sync interval of 0", () => {
+    expect(() => loadHealthConfig({ ...ENABLED_ENV, HEALTH_SYNC_INTERVAL_MINUTES: "0" })).toThrow(
+      new Error('env-var: "HEALTH_SYNC_INTERVAL_MINUTES" must be greater than 0'),
+    )
   })
 })

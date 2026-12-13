@@ -39,10 +39,11 @@ type ChangeLogRecord = { path: string; line: string; version: string | null }
 
 /** Adds the line above the newest entry, or at the end when the log has no
  *  entry yet. The log keeps its earlier version in history and the write is
- *  audited like any other. Returns null when the log note does not exist. */
-const recordPlan = async (
+ *  audited under `tool` like any other. Returns null when the log note does
+ *  not exist. */
+const recordLine = async (
   context: { vaultPath: string; safety: SafetyServices; changeLogPath: string },
-  params: { line: string; identity: ClientIdentity; planId: string },
+  params: { line: string; identity: ClientIdentity; tool: string; detail: string },
   logger: Logger,
 ): Promise<ChangeLogRecord | null> => {
   const { vaultPath, safety, changeLogPath } = context
@@ -54,7 +55,7 @@ const recordPlan = async (
   const historyId = safety.store.saveSnapshot({
     path: changeLogPath,
     writer: params.identity.writer,
-    tool: "vault_update_knowledge_apply",
+    tool: params.tool,
     version: before.version,
     content: before.content,
   })
@@ -92,16 +93,34 @@ const recordPlan = async (
     writer: params.identity.writer,
     clientName: params.identity.clientName,
     sessionKey: params.identity.sessionKey,
-    tool: "vault_update_knowledge_apply",
+    tool: params.tool,
     paths: [changeLogPath],
     outcome: "ok",
     beforeVersions: { [changeLogPath]: before.version },
     afterVersions: { [changeLogPath]: after?.version ?? null },
     warnings: [],
     historyIds: [historyId],
-    detail: `plan ${params.planId}: change log line`,
+    detail: params.detail,
   })
   return { path: changeLogPath, line: params.line, version: after?.version ?? null }
 }
 
-export const changeLog = { recordPlan }
+/** Records an applied knowledge plan's line. */
+const recordPlan = (
+  context: { vaultPath: string; safety: SafetyServices; changeLogPath: string },
+  params: { line: string; identity: ClientIdentity; planId: string },
+  logger: Logger,
+): Promise<ChangeLogRecord | null> => {
+  return recordLine(
+    context,
+    {
+      line: params.line,
+      identity: params.identity,
+      tool: "vault_update_knowledge_apply",
+      detail: `plan ${params.planId}: change log line`,
+    },
+    logger,
+  )
+}
+
+export const changeLog = { recordPlan, recordLine }

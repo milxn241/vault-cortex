@@ -17,6 +17,18 @@ export const safeEqual = (a: string, b: string): boolean => {
   return timingSafeEqual(aBuf, bBuf)
 }
 
+/** True when a token pasted into a sign-in form is the server token.
+ *  - All whitespace goes first: a 64-character token wraps across lines in a
+ *    narrow terminal, and selecting it captures the wrap as an embedded
+ *    newline, plus possible leading or trailing spaces.
+ *  - A valid MCP_AUTH_TOKEN never contains whitespace, so stripping all of it
+ *    is safe. parseBearer() trims only the ends of a bearer header, which
+ *    carries no line wrap. */
+export const matchesPastedServerToken = (pastedToken: string, authToken: string): boolean => {
+  const submittedToken = pastedToken.replace(/\s+/g, "")
+  return Boolean(submittedToken) && safeEqual(submittedToken, authToken)
+}
+
 /** Coerces multi-value Express headers (string[]) to a single string. */
 export const headerAsString = (value: string | string[] | undefined): string | undefined =>
   Array.isArray(value) ? value[0] : value

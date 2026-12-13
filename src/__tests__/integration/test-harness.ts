@@ -14,7 +14,7 @@ import type { ChildProcess } from "node:child_process"
 // The length of a generated token (64 characters), so the harness boots
 // like a documented install: /mcp's failed sign-in limiter stays off unless
 // a test shortens the token on purpose.
-const AUTH_TOKEN = "test-integration-token-of-generated-length-sixty-four-characters"
+export const AUTH_TOKEN = "test-integration-token-of-generated-length-sixty-four-characters"
 const FIXTURE_VAULT = resolve(import.meta.dirname, "fixtures/vault")
 const SERVER_ENTRY = resolve(import.meta.dirname, "../../vault-mcp/server.ts")
 
