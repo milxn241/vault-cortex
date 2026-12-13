@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   dayNotePath,
+  describeAlert,
   mergeWhoopSection,
   renderDayProperties,
   renderDaySection,
@@ -236,5 +237,69 @@ describe("toSportName", () => {
     { label: "an unlisted sport", sport: "ice-hockey", name: "ice hockey" },
   ])("names $label", ({ sport, name }) => {
     expect(toSportName(sport)).toBe(name)
+  })
+})
+
+describe("describeAlert", () => {
+  const MEDICAL_ADVICE =
+    "Halten die Werte an oder fühlst du dich unwohl, lass das ärztlich abklären."
+
+  it("names each body signal against its baseline, for a single day", () => {
+    const text = describeAlert({
+      kind: "body_strain",
+      since: "2026-12-01",
+      date: "2026-12-01",
+      signals: [
+        { metric: "resting_heart_rate", value: 60, baseline: 55 },
+        { metric: "hrv", value: 42.5, baseline: 50 },
+        { metric: "respiratory_rate", value: 15.2, baseline: 14 },
+        { metric: "skin_temp", value: 34.1, baseline: 33.5 },
+      ],
+    })
+
+    expect(text).toBe(
+      `Körperwerte außerhalb deines Normalbereichs (am 01.12.): Ruhepuls 60 statt üblich 55, HRV 42,5 ms statt üblich 50 ms, Atemfrequenz 15,2/min statt üblich 14/min, Hauttemperatur 34,1 °C statt üblich 33,5 °C. ${MEDICAL_ADVICE}`,
+    )
+  })
+
+  it("lists the recoveries of a low run since its first day", () => {
+    const text = describeAlert({
+      kind: "low_recovery",
+      since: "2026-12-01",
+      date: "2026-12-03",
+      recoveries: [30, 25, 33],
+    })
+
+    expect(text).toBe(
+      `Erholung 3 Tage in Folge im roten Bereich (seit 01.12.): 30 %, 25 %, 33 %. ${MEDICAL_ADVICE}`,
+    )
+  })
+
+  it("counts the poor nights without medical advice", () => {
+    const text = describeAlert({
+      kind: "sleep_deficit",
+      since: "2026-12-01",
+      date: "2026-12-04",
+      poorNights: 3,
+      nights: 4,
+    })
+
+    expect(text).toBe(
+      "In 3 der letzten 4 Nächte zu wenig Schlaf (Schlafleistung unter 70 %, seit 01.12.).",
+    )
+  })
+
+  it("states the HRV decline in percent", () => {
+    const text = describeAlert({
+      kind: "hrv_decline",
+      since: "2026-12-01",
+      date: "2026-12-07",
+      recentMedian: 42,
+      baseline: 50,
+    })
+
+    expect(text).toBe(
+      `HRV seit 01.12. im Mittel 42 ms statt üblich 50 ms (−16 %). ${MEDICAL_ADVICE}`,
+    )
   })
 })

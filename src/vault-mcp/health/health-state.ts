@@ -29,10 +29,12 @@ export const EMPTY_SYNC_PROGRESS: SyncProgress = {
   lastError: null,
 }
 
-export type BodyMeasurementState = Readonly<{
-  heightMeter: number | null
-  weightKilogram: number | null
-  maxHeartRate: number | null
+export const bodyMeasurementStateSchema = z.object({
+  heightMeter: z.number().nullable(),
+  weightKilogram: z.number().nullable(),
+  maxHeartRate: z.number().nullable(),
   /** When the sync read the values from WHOOP. */
-  fetchedAt: string
-}>
+  fetchedAt: z.string(),
+})
+
+export type BodyMeasurementState = z.infer<typeof bodyMeasurementStateSchema>

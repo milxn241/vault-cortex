@@ -16,6 +16,7 @@ import type { SearchIndex } from "../search/search-index.js"
 import type { VaultConfig } from "../config.js"
 import { computeEnabledToolNames, registerTools } from "./tool-definitions.js"
 import type { SafetyServices } from "../safety/safety-services.js"
+import type { HealthServices } from "../health/health-services.js"
 import { registerPrompts } from "./prompt-definitions.js"
 import { TOOL_REGISTRY } from "./tool-registry.js"
 import type { ToolName } from "./tool-registry.js"
@@ -38,6 +39,9 @@ type McpRouterOptions = {
   /** The safety layer every session's tools run through; undefined serves
    *  the tools unguarded. */
   safety?: SafetyServices | undefined
+  /** The health services, whose queries the health tools answer from;
+   *  undefined leaves the health tools out. */
+  health?: Pick<HealthServices, "queries"> | undefined
 }
 
 // How many 401 answers a minute one client IP (an IPv6 client by its /56)
@@ -165,8 +169,10 @@ export const createMcpRouter = ({
   serverUrl,
   failedAuthLimiterEnabled,
   safety,
+  health,
 }: McpRouterOptions): Router => {
   const router = Router()
+  const healthQueries = health?.queries
   // MCP spec: a 401 MUST carry WWW-Authenticate with a resource_metadata
   // parameter so clients can start discovery straight from the rejection —
   // pointed at the RFC 9728 path-suffixed URL for the /mcp resource.
@@ -380,7 +386,7 @@ export const createMcpRouter = ({
     })
     const { instructions, description } = buildServerMetadata(
       config,
-      computeEnabledToolNames(config, safety),
+      computeEnabledToolNames(config, safety, healthQueries),
     )
     const server = new McpServer(
       {
@@ -408,6 +414,7 @@ export const createMcpRouter = ({
       logger: sessionLogger,
       config,
       safety,
+      health: healthQueries,
     })
     registerPrompts({
       server,

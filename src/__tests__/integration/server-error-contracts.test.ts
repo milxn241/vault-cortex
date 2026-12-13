@@ -5767,3 +5767,74 @@ describe("a damaged index row carries the index remedy", () => {
     })
   }, 30_000)
 })
+
+// ── Health tool errors ───────────────────────────────────────
+
+describe("health tool errors", () => {
+  let healthClient: Client | undefined
+  let healthServerCleanup: (() => Promise<void>) | undefined
+
+  beforeAll(async () => {
+    const server = await startServer(await freePort(), {
+      HEALTH_ENABLED: "true",
+      WHOOP_CLIENT_ID: "client-123",
+      WHOOP_CLIENT_SECRET: "test-secret",
+      // 32 bytes of 0x03, base64-encoded: a fixture, never a real key.
+      HEALTH_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString("base64"),
+      // Nothing listens on port 9, so no request can leave the machine.
+      WHOOP_BASE_URL: "http://127.0.0.1:9",
+    })
+    healthServerCleanup = server.cleanup
+    healthClient = await createTestClient(server.port)
+  }, 30_000)
+
+  afterAll(async () => {
+    try {
+      if (healthClient) await healthClient.close()
+    } finally {
+      if (healthServerCleanup) await healthServerCleanup()
+    }
+  })
+
+  const requireHealthClient = (): Client => {
+    if (!healthClient) throw new Error("the health server did not start")
+    return healthClient
+  }
+
+  it.each([
+    {
+      label: "a date in another format",
+      name: "health_days",
+      args: { from: "2026-12-1" },
+      text: '[Error]: invalid date "2026-12-1" — use YYYY-MM-DD format (e.g. "2026-05-13")',
+    },
+    {
+      label: "a date the calendar lacks",
+      name: "health_days",
+      args: { from: "2026-02-30", to: "2026-03-02" },
+      text: '[Error]: "2026-02-30" is not a calendar date. Pass a real date in YYYY-MM-DD format.',
+    },
+    {
+      label: "from after to",
+      name: "health_patterns",
+      args: { from: "2026-12-13", to: "2026-12-12" },
+      text: "[Error]: from (2026-12-13) is after to (2026-12-12)",
+    },
+    {
+      label: "a days range over 62 days",
+      name: "health_days",
+      args: { from: "2026-10-01", to: "2026-12-13" },
+      text: "[Error]: the range holds 74 days; one call reads at most 62",
+    },
+    {
+      label: "a patterns range over 730 days",
+      name: "health_patterns",
+      args: { from: "2024-12-13", to: "2026-12-13" },
+      text: "[Error]: the range holds 731 days; one call reads at most 730",
+    },
+  ])("$name refuses $label", async ({ name, args, text }) => {
+    const result = await callTool({ client: requireHealthClient(), name, args })
+
+    expect(result).toEqual({ content: [{ type: "text", text }], isError: true })
+  })
+})

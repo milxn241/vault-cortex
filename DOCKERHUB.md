@@ -103,10 +103,13 @@ Reads and edits can work on part of a note, so a long note doesn't fill the agen
 |  | `vault_move_file` | Move or rename a non-markdown file, rewriting links across the vault |
 |  | `vault_list_files` | Browse the vault's non-markdown files with sizes and per-extension counts, filtered by folder, extension or glob |
 | **Daily Notes** | `vault_get_daily_note` | Today's (or any date's) daily note |
-| **Knowledge** | `vault_find_context` | One call before answering or writing: rules note, best notes with versions and backlinks, memory, likely folder |
+| **Knowledge** | `vault_find_context` | One call before answering or writing: rules note, best notes with versions and backlinks, memory, likely folder, health alerts |
 |  | `vault_update_knowledge_propose` | Check a set of changes against the vault and store them as a plan for the user to review — writes nothing |
 |  | `vault_update_knowledge_apply` | Apply a reviewed plan — refused if a note changed since, each change verified, logged and restorable |
 |  | `vault_restore_version` | List the earlier versions the server kept of a note, or put one back |
+| **Health** | `health_overview` | Your newest WHOOP values against your own 30-day baseline, with alerts and goal progress (`HEALTH_ENABLED`) |
+|  | `health_days` | WHOOP values for a range of days, each with what its daily note and the decisions note recorded |
+|  | `health_patterns` | Which recorded habits and events go with better or worse sleep, recovery and HRV, with the day counts behind each |
 
 ---
 

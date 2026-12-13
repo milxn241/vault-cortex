@@ -17,8 +17,7 @@ import { toRecordKey, toWhoopRecord, WHOOP_RECORD_KINDS, whoopRecordToId } from 
 import type { WhoopRecord, WhoopRecordKind } from "./whoop-api.js"
 
 /** The named state values the health module keeps. */
-export type HealthStateName =
-  "consent" | "sync_progress" | "body_measurement" | "alerts" | "journal_import"
+export type HealthStateName = "consent" | "sync_progress" | "body_measurement" | "journal_import"
 
 const RECORD_KINDS: ReadonlySet<string> = new Set(WHOOP_RECORD_KINDS)
 

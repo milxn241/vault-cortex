@@ -19,9 +19,9 @@ import { splitNoteKeepingBlock } from "../obsidian-markdown/frontmatter.js"
 import { readContentWithVersion } from "../safety/content-version.js"
 import type { ClientIdentity } from "../safety/client-identity.js"
 import type { SafetyServices } from "../safety/safety-services.js"
-import { getDailyNotePath, readDailyNotesConfig } from "../vault-operations/daily-notes.js"
 import type { DailyNotesEnvSettings } from "../vault-operations/daily-notes.js"
 import { resolveSafePath, vaultFs } from "../vault-operations/vault-filesystem.js"
+import { healthContext } from "./health-context.js"
 import { buildHealthDays } from "./health-days.js"
 import type { HealthDay } from "./health-days.js"
 import {
@@ -132,26 +132,13 @@ export const createWhoopSync = (params: {
     dates: readonly string[],
     logger: Logger,
   ): Promise<ReadonlyMap<string, string>> => {
-    const config = await readDailyNotesConfig(
-      { vaultPath, envSettings: params.dailyNotesEnvSettings },
+    const dailyNotePaths = await healthContext.resolveDailyNotePaths(
+      { vaultPath, dates, dailyNotesEnvSettings: params.dailyNotesEnvSettings },
       logger,
     )
-
-    try {
-      const targets = await Promise.all(
-        dates.map(async (date) => {
-          const dailyNotePath = await getDailyNotePath(
-            { vaultPath, date, settings: { source: "resolved", config } },
-            logger,
-          )
-          return [date, dailyNotePath.slice(0, -MD_EXTENSION.length)] as const
-        }),
-      )
-      return new Map(targets)
-    } catch (error) {
-      logger.warn("whoop_daily_note_links_skipped", { error: describeError(error) })
-      return new Map()
-    }
+    return new Map(
+      [...dailyNotePaths].map(([date, path]) => [date, path.slice(0, -MD_EXTENSION.length)]),
+    )
   }
 
   /** Writes one day's note, unless the sync already wrote this content there.

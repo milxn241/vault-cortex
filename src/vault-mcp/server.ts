@@ -371,6 +371,7 @@ export const startServer = async (): Promise<void> => {
         resolveClientIp,
         failedAuthLimiterEnabled,
         safety,
+        health,
       }),
     )
 

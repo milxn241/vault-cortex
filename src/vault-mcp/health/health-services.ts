@@ -1,8 +1,8 @@
 /** The health module's services, built once per server process while
  *  HEALTH_ENABLED is on: the health store, the WHOOP token store and sync,
- *  and the sign-in routes. Their files sit beside the search index, outside
- *  the vault, so they outlive the container on the same volume and never
- *  sync. */
+ *  the sign-in routes, and the queries the health tools answer from. Their
+ *  files sit beside the search index, outside the vault, so they outlive the
+ *  container on the same volume and never sync. */
 
 import type { Router } from "express"
 import type { ClientIpResolver } from "../../auth.js"
@@ -10,6 +10,8 @@ import type { Logger } from "../../logger.js"
 import type { HealthConfig } from "../config.js"
 import type { SafetyServices } from "../safety/safety-services.js"
 import type { DailyNotesEnvSettings } from "../vault-operations/daily-notes.js"
+import { createHealthQueries } from "./health-queries.js"
+import type { HealthQueries } from "./health-queries.js"
 import { createHealthStore } from "./health-store.js"
 import type { HealthStore } from "./health-store.js"
 import { createWhoopClient } from "./whoop-client.js"
@@ -25,6 +27,7 @@ export type HealthServices = Readonly<{
   tokens: WhoopTokenStore
   sync: WhoopSync
   routes: Router
+  queries: HealthQueries
 }>
 
 /** The health services, or undefined while HEALTH_ENABLED is off (no
@@ -84,9 +87,17 @@ export const createHealthServices = (params: {
     resolveClientIp: params.resolveClientIp,
     logger,
   })
+  const queries = createHealthQueries({
+    store,
+    tokens,
+    vaultPath: params.vaultPath,
+    healthFolder: config.healthFolder,
+    decisionsPath: config.decisionsPath,
+    dailyNotesEnvSettings: params.dailyNotesEnvSettings,
+  })
   logger.info("health module ready", {
     healthFolder: config.healthFolder,
     syncIntervalMinutes: config.syncIntervalMinutes,
   })
-  return { config, store, tokens, sync, routes }
+  return { config, store, tokens, sync, routes, queries }
 }

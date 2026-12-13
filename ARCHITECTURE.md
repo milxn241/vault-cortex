@@ -615,8 +615,8 @@ the rules hold for every client without depending on the model's discipline.
 ## Health Data
 
 `src/vault-mcp/health/` is an optional module (`HEALTH_ENABLED`) that
-connects one WHOOP account and turns its data into day notes.
-`health-services.ts` builds it once per process.
+connects one WHOOP account, turns its data into day notes, and answers the
+read-only health tools. `health-services.ts` builds it once per process.
 
 - **Sign-in** — `whoop-routes.ts` serves the connect form (server token and
   consent), starts WHOOP's OAuth 2.0 Authorization Code flow with a
@@ -645,6 +645,27 @@ connects one WHOOP account and turns its data into day notes.
      changed since its last write (an HMAC fingerprint);
   3. each write takes a history snapshot and an audit row as writer
      `whoop`, and the history import adds one change-log line.
+- **Analysis** — `health-analysis.ts` is pure arithmetic over the days:
+  - a baseline is the median of the 30 days before a date, once 14 of them
+    have the value;
+  - alerts compare the newest day with those baselines (resting heart rate
+    up together with HRV down or breathing or skin temperature up, three
+    red recoveries in a row, three poor nights in four, a falling weekly
+    HRV) and state the deviation without naming a condition;
+  - a factor comparison takes the median of a metric after the days a factor
+    held against the other days, and reports a difference only with 5 days
+    on each side.
+- **Context** — `health-context.ts` reads the owner's notes that give a day
+  its context: the daily note's properties (without bookkeeping keys such as
+  `created` or `tags`), the dated headings of the decisions note
+  (`HEALTH_DECISIONS_PATH`) and the goal properties of
+  `Gesundheitsziele.md` in the health folder.
+- **Queries** — `health-queries.ts` answers `health_overview`,
+  `health_days` and `health_patterns`, and the active alerts that
+  `vault_find_context` adds to every answer. It rebuilds the days from the
+  store only after a sync run succeeded. Alerts are computed per call and
+  never stored, so they disappear once the values recover or the newest
+  data is more than two days old.
 
 ## Hybrid Search
 

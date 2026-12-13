@@ -50,10 +50,14 @@ export const registerKnowledgeTools = ({
   logger: sessionLogger,
   config,
   safety,
+  health,
 }: ToolRegistrationContext): void => {
   if (!safety) return
 
   const rulesPath = safety.config.rulesNotePath
+  const healthAlertsText = health
+    ? " health_alerts lists the active alerts from the owner's WHOOP data, whatever the query: raise each one briefly, once per conversation."
+    : ""
 
   registerTool(
     TOOL_NAMES.VAULT_FIND_CONTEXT,
@@ -66,9 +70,9 @@ Example: vault_find_context({ query: "project Atlas decisions", include_content:
 
 When to use: First step of any knowledge task — before deciding whether to CREATE, UPDATE or APPEND, and before answering a question from the vault. Notes returned with include_content count as read, so they can be changed right after.
 
-Behavior: The first call in a conversation, and the first after the rules note changes, returns the rules note's full text in rules_note.content. Read all of it and follow it in every write: until it has been read, the server flags or refuses writes.
+Behavior: The first call in a conversation, and the first after the rules note changes, returns the rules note's full text in rules_note.content. Read all of it and follow it in every write: until it has been read, the server flags or refuses writes.${healthAlertsText}
 
-Returns: JSON with query, rules_note ({ path, version, content when not yet read } or null), notes (path, title, folder, type, tags, snippet, modified, version, backlinks), and when present contents (path, version, content), memory, likely_folder and shared_tags.
+Returns: JSON with query, rules_note ({ path, version, content when not yet read } or null), notes (path, title, folder, type, tags, snippet, modified, version, backlinks), and when present contents (path, version, content), memory, likely_folder${health ? ", shared_tags and health_alerts ([{ kind, since, date, message }])" : " and shared_tags"}.
 
 Errors:
 - "search index error" style messages — retry; the index may still be building`,
@@ -115,6 +119,7 @@ Errors:
               rulesNotePath: rulesPath,
               hasSeenRulesVersion: (version) =>
                 safety.guard.hasSeenVersion({ identity, path: rulesPath, version }),
+              readHealthAlerts: health?.listActiveAlerts,
             },
             reqLogger,
           )

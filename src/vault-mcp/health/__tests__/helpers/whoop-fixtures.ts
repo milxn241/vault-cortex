@@ -6,7 +6,7 @@ export const buildCycle = (params: {
   start: string
   end?: string | null
   offset?: string
-  strain?: number
+  strain?: number | undefined
 }): Record<string, unknown> => ({
   id: params.id,
   start: params.start,
@@ -24,9 +24,9 @@ export const buildCycle = (params: {
 export const buildRecovery = (params: {
   cycleId: number
   sleepId?: string
-  score?: number
-  restingHeartRate?: number
-  hrvMs?: number
+  score?: number | undefined
+  restingHeartRate?: number | undefined
+  hrvMs?: number | undefined
   scoreState?: string
   calibrating?: boolean
 }): Record<string, unknown> => ({
@@ -59,6 +59,7 @@ export const buildSleep = (params: {
   deepMinutes?: number
   remMinutes?: number
   inBedMinutes?: number
+  performance?: number | undefined
 }): Record<string, unknown> => ({
   id: params.id,
   cycle_id: params.cycleId,
@@ -85,7 +86,7 @@ export const buildSleep = (params: {
       need_from_recent_nap_milli: -4 * MINUTE_MS,
     },
     respiratory_rate: 15.23,
-    sleep_performance_percentage: 88,
+    sleep_performance_percentage: params.performance ?? 88,
     sleep_consistency_percentage: 76,
     sleep_efficiency_percentage: 92.4,
   },

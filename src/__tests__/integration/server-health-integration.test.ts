@@ -1,11 +1,14 @@
 /** The WHOOP connection over real HTTP: a server booted with HEALTH_ENABLED
- *  serves the sign-in pages, takes WHOOP's answer from a local stand-in, and
- *  writes the first day note from the sync the sign-in starts. */
+ *  serves the sign-in pages, takes WHOOP's answer from a local stand-in,
+ *  writes the first day note from the sync the sign-in starts, and answers
+ *  the health tools from the synced day. */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DateTime } from "luxon"
+import { z } from "zod"
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { startFakeWhoopServer } from "../../vault-mcp/health/__tests__/helpers/fake-whoop-server.js"
 import type { FakeWhoopServer } from "../../vault-mcp/health/__tests__/helpers/fake-whoop-server.js"
 import {
@@ -15,9 +18,13 @@ import {
 import {
   AUTH_TOKEN,
   EXPECTED_SECURITY_HEADERS,
+  callTool,
+  createTestClient,
   freePort,
   readSecurityHeaders,
   startServer,
+  textContent,
+  toolNames,
 } from "./test-harness.js"
 
 vi.setConfig({ testTimeout: 20_000 })
@@ -103,5 +110,87 @@ describe("WHOOP connection over HTTP", () => {
     expect(dataFiles).toEqual(expect.arrayContaining(["health.db", "whoop-tokens.json"]))
     expect(tokenFileText).toMatch(/^v1\.[\w-]+\.[\w-]+\.[\w-]+$/)
     expect(tokenFileText).not.toContain("access-")
+  })
+})
+
+describe("health tools over MCP", () => {
+  // The WHOOP values the synced day carries: the fixture recovery and cycle.
+  const SYNCED_WHOOP_VALUES = {
+    recovery: 58,
+    hrv: 54.2,
+    resting_heart_rate: 52,
+    skin_temp: 33.4,
+    strain: 12.4,
+  }
+
+  const overviewSchema = z.object({
+    connection: z.string(),
+    days_on_record: z.number(),
+    newest_date: z.string(),
+    alerts: z.array(z.unknown()),
+  })
+
+  let client: Client
+
+  beforeAll(async () => {
+    // The day comes from the sync that the connect test above starts, so
+    // these tests run after it.
+    await vi.waitFor(() => readFile(join(server.vaultPath, DAY_NOTE_PATH), "utf8"), SYNC_WAIT)
+    client = await createTestClient(server.port)
+  }, 20_000)
+
+  afterAll(async () => {
+    await client.close()
+  })
+
+  it("lists the health tools", async () => {
+    const names = await toolNames(client)
+
+    expect(names.filter((name) => name.startsWith("health_"))).toEqual([
+      "health_days",
+      "health_overview",
+      "health_patterns",
+    ])
+  })
+
+  it("health_overview reports the synced day", async () => {
+    const result = await callTool({ client, name: "health_overview" })
+    const overview = overviewSchema.parse(JSON.parse(textContent(result)))
+
+    expect(overview).toEqual({
+      connection: "connected",
+      days_on_record: 1,
+      newest_date: DAY_DATE,
+      alerts: [],
+    })
+  })
+
+  it("health_days returns the synced day's values", async () => {
+    const result = await callTool({
+      client,
+      name: "health_days",
+      args: { from: DAY_DATE, to: DAY_DATE },
+    })
+
+    expect(JSON.parse(textContent(result))).toEqual({
+      from: DAY_DATE,
+      to: DAY_DATE,
+      days: [{ date: DAY_DATE, whoop: SYNCED_WHOOP_VALUES }],
+    })
+  })
+
+  it("health_patterns finds no pattern in one day", async () => {
+    const result = await callTool({
+      client,
+      name: "health_patterns",
+      args: { from: DAY_DATE, to: DAY_DATE },
+    })
+
+    expect(JSON.parse(textContent(result))).toEqual({
+      from: DAY_DATE,
+      to: DAY_DATE,
+      metrics: ["recovery", "hrv", "resting_heart_rate", "sleep_hours", "sleep_performance"],
+      patterns: [],
+    })
   })
 })

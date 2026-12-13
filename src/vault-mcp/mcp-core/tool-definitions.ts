@@ -23,23 +23,29 @@ import { registerDailyNoteTools } from "./tools/daily-note-tools.js"
 import { registerTaskTools } from "./tools/task-tools.js"
 import { registerAssetTools } from "./tools/asset-tools.js"
 import { registerKnowledgeTools } from "./tools/knowledge-tools.js"
+import { registerHealthTools } from "./tools/health-tools.js"
 import { z } from "zod"
 import type { SafetyServices } from "../safety/safety-services.js"
+import type { HealthQueries } from "../health/health-queries.js"
 import { acceptsExpectedVersion, EXPECTED_VERSION_KEY } from "../safety/write-guard.js"
 
 /** One AND-chain of independent predicates over the registry decides the
  *  tool surface. Each axis contributes one predicate: the flag-gated groups
- *  (memory, asset), read-only mode — which keeps exactly the tools whose own
- *  `readOnlyHint` annotation says they don't write — and the DISABLED_TOOLS
- *  per-tool list. Subtractive only: no predicate can re-enable a tool
- *  another predicate removed. */
-const isEntryEnabled = (
-  entry: RegistryEntry,
-  config: VaultConfig,
-  safety: SafetyServices | undefined,
-): boolean => {
+ *  (memory, asset, knowledge, health), read-only mode — which keeps exactly
+ *  the tools whose own `readOnlyHint` annotation says they don't write — and
+ *  the DISABLED_TOOLS per-tool list. Subtractive only: no predicate can
+ *  re-enable a tool another predicate removed. */
+const isEntryEnabled = (params: {
+  entry: RegistryEntry
+  config: VaultConfig
+  safety: SafetyServices | undefined
+  health: HealthQueries | undefined
+}): boolean => {
+  const { entry, config, safety, health } = params
+
   if (entry.group === "memory" && !config.memoryEnabled) return false
   if (entry.group === "knowledge" && !safety?.config.knowledgeToolsEnabled) return false
+  if (entry.group === "health" && !health) return false
   if (entry.group === "asset" && !config.fileToolsEnabled) return false
   if (config.readOnlyMode && !entry.annotations.readOnlyHint) return false
   if (config.disabledTools.has(entry.name)) return false
@@ -51,8 +57,11 @@ const isEntryEnabled = (
 export const computeEnabledToolNames = (
   config: VaultConfig,
   safety?: SafetyServices | undefined,
+  health?: HealthQueries | undefined,
 ): ReadonlySet<ToolName> => {
-  const enabledEntries = TOOL_REGISTRY.filter((entry) => isEntryEnabled(entry, config, safety))
+  const enabledEntries = TOOL_REGISTRY.filter((entry) =>
+    isEntryEnabled({ entry, config, safety, health }),
+  )
   return new Set(enabledEntries.map((entry) => entry.name))
 }
 
@@ -139,6 +148,7 @@ const GROUP_REGISTRARS: readonly (readonly [
   ["task", registerTaskTools],
   ["asset", registerAssetTools],
   ["knowledge", registerKnowledgeTools],
+  ["health", registerHealthTools],
 ]
 
 export const registerTools = (params: {
@@ -149,8 +159,9 @@ export const registerTools = (params: {
   logger: Logger
   config: VaultConfig
   safety?: SafetyServices | undefined
+  health?: HealthQueries | undefined
 }): void => {
-  const enabledToolNames = computeEnabledToolNames(params.config, params.safety)
+  const enabledToolNames = computeEnabledToolNames(params.config, params.safety, params.health)
   const availability = createToolAvailability(enabledToolNames)
   const context: ToolRegistrationContext = {
     ...availability,
@@ -170,6 +181,7 @@ export const registerTools = (params: {
     logger: params.logger,
     config: params.config,
     safety: params.safety,
+    health: params.health,
   }
 
   const groupHasEnabledTools = (group: ToolGroup): boolean => {

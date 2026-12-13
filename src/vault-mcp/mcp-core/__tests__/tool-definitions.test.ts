@@ -17,6 +17,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { createSearchIndex } from "../../search/search-index.js"
 import type { SearchIndex } from "../../search/search-index.js"
 import { stubSearchIndex } from "./helpers/stub-search-index.js"
+import { stubHealthQueries } from "./helpers/stub-health-queries.js"
+import type { HealthQueries } from "../../health/health-queries.js"
+import { createRecordingLogger } from "../../health/__tests__/helpers/recording-logger.js"
 import { assetOperations } from "../../vault-operations/asset-operations.js"
 import { mover } from "../../vault-operations/mover.js"
 import { vaultFs } from "../../vault-operations/vault-filesystem.js"
@@ -93,6 +96,7 @@ beforeEach(() => {
     logger,
     config: loadConfig({}),
     safety: createUnguardedSafety(),
+    health: stubHealthQueries(),
   })
   calls = mockServer.registerTool.mock.calls as RegisterToolCall[]
 })
@@ -111,6 +115,7 @@ const registerWithConfig = (
     logger: context.logger ?? logger,
     config: loadConfig(env),
     safety: createUnguardedSafety(),
+    health: stubHealthQueries(),
   })
   return server.registerTool.mock.calls as RegisterToolCall[]
 }
@@ -4977,5 +4982,230 @@ describe("foreground tracking", () => {
       ],
       isError: true,
     })
+  })
+})
+
+describe("health tools", () => {
+  const mockExtra = { requestId: "test-1", sessionId: "session-1" }
+  const HEALTH_TOOLS: readonly string[] = [
+    TOOL_NAMES.HEALTH_OVERVIEW,
+    TOOL_NAMES.HEALTH_DAYS,
+    TOOL_NAMES.HEALTH_PATTERNS,
+  ]
+
+  /** The registerTool calls of a server with these health queries, or with
+   *  none while the server keeps no health data. */
+  const registerWithHealth = (params: {
+    health: HealthQueries | undefined
+    env?: Record<string, string>
+    logger?: Logger
+  }): RegisterToolCall[] => {
+    const server = { registerTool: vi.fn() }
+    registerTools({
+      server: server as unknown as McpServer,
+      vaultPath: "/test-vault",
+      pdfExtractor: unusedPdfExtractor,
+      search: stubSearchIndex(),
+      logger: params.logger ?? logger,
+      config: loadConfig(params.env ?? {}),
+      safety: createUnguardedSafety(),
+      health: params.health,
+    })
+    return server.registerTool.mock.calls as RegisterToolCall[]
+  }
+
+  const requireRegisteredCall = (
+    registeredCalls: readonly RegisterToolCall[],
+    toolName: string,
+  ): RegisterToolCall => {
+    const toolCall = registeredCalls.find(([name]) => name === toolName)
+
+    if (!toolCall) throw new Error(`tool not registered: ${toolName}`)
+    return toolCall
+  }
+
+  const listHealthTools = (toolNames: Iterable<string>): string[] => {
+    return [...toolNames].filter((toolName) => HEALTH_TOOLS.includes(toolName))
+  }
+
+  it("registers no health tool while the server keeps no health data", () => {
+    const registeredNames = registerWithHealth({ health: undefined }).map(([name]) => name)
+
+    expect(registeredNames).toContain(TOOL_NAMES.VAULT_READ_NOTE)
+    expect(listHealthTools(registeredNames)).toEqual([])
+  })
+
+  it("counts the health tools as enabled only with health data", () => {
+    const config = loadConfig({})
+    const safety = createUnguardedSafety()
+
+    expect([
+      listHealthTools(computeEnabledToolNames(config, safety)),
+      listHealthTools(computeEnabledToolNames(config, safety, stubHealthQueries())),
+    ]).toEqual([[], HEALTH_TOOLS])
+  })
+
+  it("keeps the health tools in read-only mode", () => {
+    const registeredCalls = registerWithHealth({
+      health: stubHealthQueries(),
+      env: { READONLY_MODE: "true" },
+    })
+
+    expect(listHealthTools(registeredCalls.map(([name]) => name))).toEqual(HEALTH_TOOLS)
+  })
+
+  it("health_overview returns the overview as JSON", async () => {
+    const overview: Awaited<ReturnType<HealthQueries["getOverview"]>> = {
+      connection: "connected",
+      days_on_record: 3,
+      alerts: [],
+    }
+    const getOverview = vi.fn(async () => overview)
+    const [, , handler] = requireRegisteredCall(
+      registerWithHealth({ health: stubHealthQueries({ getOverview }) }),
+      TOOL_NAMES.HEALTH_OVERVIEW,
+    )
+
+    const result = await handler({}, mockExtra)
+
+    expect(result).toEqual({ content: [{ type: "text", text: JSON.stringify(overview) }] })
+    expect(getOverview).toHaveBeenCalledTimes(1)
+  })
+
+  it("health_days passes the range and returns the days as JSON", async () => {
+    const days: Awaited<ReturnType<HealthQueries["getDays"]>> = {
+      from: "2026-12-12",
+      to: "2026-12-13",
+      days: [{ date: "2026-12-12" }, { date: "2026-12-13", whoop: { recovery: 67 } }],
+    }
+    const getDays = vi.fn(async () => days)
+    const [, , handler] = requireRegisteredCall(
+      registerWithHealth({ health: stubHealthQueries({ getDays }) }),
+      TOOL_NAMES.HEALTH_DAYS,
+    )
+
+    const result = await handler({ from: "2026-12-12", to: "2026-12-13" }, mockExtra)
+
+    expect(result).toEqual({ content: [{ type: "text", text: JSON.stringify(days) }] })
+    expect(getDays).toHaveBeenCalledTimes(1)
+    expect(getDays).toHaveBeenCalledWith({ from: "2026-12-12", to: "2026-12-13" }, expect.anything())
+  })
+
+  it("health_days returns a refused range as a tool error", async () => {
+    const getDays = vi.fn(async () => {
+      throw new Error("from (2026-12-13) is after to (2026-12-12)")
+    })
+    const [, , handler] = requireRegisteredCall(
+      registerWithHealth({ health: stubHealthQueries({ getDays }) }),
+      TOOL_NAMES.HEALTH_DAYS,
+    )
+
+    const result = await handler({ from: "2026-12-13", to: "2026-12-12" }, mockExtra)
+
+    expect(result).toEqual({
+      content: [{ type: "text", text: "[Error]: from (2026-12-13) is after to (2026-12-12)" }],
+      isError: true,
+    })
+  })
+
+  it("health_patterns passes the factor, metric and range", async () => {
+    const patterns: Awaited<ReturnType<HealthQueries["findPatterns"]>> = {
+      from: "2026-01-01",
+      to: "2026-12-13",
+      metrics: ["hrv"],
+      patterns: [],
+    }
+    const findPatterns = vi.fn(async () => patterns)
+    const [, , handler] = requireRegisteredCall(
+      registerWithHealth({ health: stubHealthQueries({ findPatterns }) }),
+      TOOL_NAMES.HEALTH_PATTERNS,
+    )
+
+    const result = await handler(
+      { factor: "alkohol", metric: "hrv", from: "2026-01-01", to: "2026-12-13" },
+      mockExtra,
+    )
+
+    expect(result).toEqual({ content: [{ type: "text", text: JSON.stringify(patterns) }] })
+    expect(findPatterns).toHaveBeenCalledTimes(1)
+    expect(findPatterns).toHaveBeenCalledWith(
+      { factor: "alkohol", metric: "hrv", from: "2026-01-01", to: "2026-12-13" },
+      expect.anything(),
+    )
+  })
+
+  it("health_patterns logs whether a factor was given, never the factor", async () => {
+    const { logger: recordingLogger, lines } = createRecordingLogger()
+    const findPatterns = vi.fn(async () => ({
+      from: "2026-01-01",
+      to: "2026-12-13",
+      metrics: ["hrv" as const],
+      patterns: [],
+    }))
+    const [, , handler] = requireRegisteredCall(
+      registerWithHealth({ health: stubHealthQueries({ findPatterns }), logger: recordingLogger }),
+      TOOL_NAMES.HEALTH_PATTERNS,
+    )
+
+    await handler({ factor: "alkohol", metric: "hrv" }, mockExtra)
+
+    expect(lines.filter((line) => line.message === "tool_call")).toEqual([
+      {
+        level: "info",
+        message: "tool_call",
+        data: { hasFactor: true, metric: "hrv", from: undefined, to: undefined },
+      },
+    ])
+  })
+
+  it("health_overview names health_days and health_patterns only while they are enabled", () => {
+    const describeOverview = (env: Record<string, string>): string => {
+      const [, toolConfig] = requireRegisteredCall(
+        registerWithHealth({ health: stubHealthQueries(), env }),
+        TOOL_NAMES.HEALTH_OVERVIEW,
+      )
+      return requireDescription(toolConfig, TOOL_NAMES.HEALTH_OVERVIEW)
+    }
+
+    const enabledText = describeOverview({})
+    const disabledText = describeOverview({ DISABLED_TOOLS: "health_days,health_patterns" })
+
+    expect([enabledText.includes("health_days"), enabledText.includes("health_patterns")]).toEqual([
+      true,
+      true,
+    ])
+    expect([disabledText.includes("health_days"), disabledText.includes("health_patterns")]).toEqual(
+      [false, false],
+    )
+  })
+
+  it("health_days names the decisions note only while one is set", () => {
+    const describeDays = (decisionsPath: string | null): string | undefined => {
+      return findDescriptionLine({
+        registeredCalls: registerWithHealth({ health: stubHealthQueries({ decisionsPath }) }),
+        toolName: TOOL_NAMES.HEALTH_DAYS,
+        linePrefix: "WHOOP values",
+      })
+    }
+
+    expect([describeDays("Notes/Decisions.md"), describeDays(null)]).toEqual([
+      "WHOOP values for a range of dates, each with the day's context: the properties of the date's daily note (what was recorded about the day, such as stress, caffeine or events) and the titles of the decisions dated that day in Notes/Decisions.md.",
+      "WHOOP values for a range of dates, each with the day's context: the properties of the date's daily note (what was recorded about the day, such as stress, caffeine or events).",
+    ])
+  })
+
+  it("vault_find_context describes health_alerts only with health data", () => {
+    const describeFindContext = (health: HealthQueries | undefined): string => {
+      const [, toolConfig] = requireRegisteredCall(
+        registerWithHealth({ health }),
+        TOOL_NAMES.VAULT_FIND_CONTEXT,
+      )
+      return requireDescription(toolConfig, TOOL_NAMES.VAULT_FIND_CONTEXT)
+    }
+
+    expect([
+      describeFindContext(stubHealthQueries()).includes("health_alerts"),
+      describeFindContext(undefined).includes("health_alerts"),
+    ]).toEqual([true, false])
   })
 })

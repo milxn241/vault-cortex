@@ -9,7 +9,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { Prompt, Tool } from "@modelcontextprotocol/sdk/types.js"
-import { loadConfig, loadSafetyConfig } from "../src/vault-mcp/config.js"
+import { loadConfig, loadHealthConfig, loadSafetyConfig } from "../src/vault-mcp/config.js"
+import { createHealthQueries } from "../src/vault-mcp/health/health-queries.js"
+import { createHealthStore } from "../src/vault-mcp/health/health-store.js"
 import { createSafetyServices } from "../src/vault-mcp/safety/safety-services.js"
 import { createSearchIndex } from "../src/vault-mcp/search/search-index.js"
 import {
@@ -74,8 +76,18 @@ const comboFromFlippedAxes = (flippedAxes: readonly SurfaceAxis[]): SurfaceCombo
   }
 }
 
+/** Turns on the opt-in health tools. The WHOOP values are fixtures, because
+ *  registration never calls WHOOP. */
+export const HEALTH_ON_ENV: SurfaceCombo["env"] = {
+  HEALTH_ENABLED: "true",
+  WHOOP_CLIENT_ID: "fixture-client",
+  WHOOP_CLIENT_SECRET: "fixture-secret",
+  // 32 bytes of 0x01, base64-encoded: a fixture, never a real key.
+  HEALTH_ENCRYPTION_KEY: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+}
+
 /** One combo per subset of SURFACE_AXES, because some text renders only when
- *  several settings are flipped together. Two more combos change one setting
+ *  several settings are flipped together. More combos change one setting
  *  each:
  *  - disabled-tools: vault_patch_note and vault_list_tasks are both
  *    cross-referenced from other tools' descriptions, so the combo verifies
@@ -84,13 +96,16 @@ const comboFromFlippedAxes = (flippedAxes: readonly SurfaceAxis[]): SurfaceCombo
  *  - obsidian-sync: OBSIDIAN_SYNC changes only the text of the two delete and
  *    two move tools (vault-crud-tools.ts and asset-tools.ts), so one combo pins
  *    it; crossing it with the axes would double the baseline without adding a
- *    rendered state. */
+ *    rendered state.
+ *  - health-on: HEALTH_ENABLED adds the read-only health tools and one
+ *    vault_find_context sentence, and no other axis changes their text. */
 export const SURFACE_COMBOS: readonly SurfaceCombo[] = [
   ...axisSubsets.map(comboFromFlippedAxes),
   { name: "disabled-tools", env: { DISABLED_TOOLS: "vault_patch_note,vault_list_tasks" } },
   { name: "obsidian-sync", env: { OBSIDIAN_SYNC: "true" } },
   { name: "write-guard-off", env: { WRITE_GUARD_MODE: "off" } },
   { name: "knowledge-off", env: { KNOWLEDGE_TOOLS_ENABLED: "false" } },
+  { name: "health-on", env: HEALTH_ON_ENV },
 ]
 
 const noop = (): void => {}
@@ -144,9 +159,20 @@ export const captureToolSurface = async (combo: SurfaceCombo): Promise<SurfaceCa
     memoryDir: config.memoryDir,
     logger: silentLogger,
   })
+  const healthConfig = loadHealthConfig(combo.env)
+  const health = healthConfig
+    ? createHealthQueries({
+        store: createHealthStore({ dbPath: ":memory:", key: healthConfig.encryptionKey }),
+        tokens: { readStatus: async () => ({ state: "not_connected" }) },
+        vaultPath: "/vault",
+        healthFolder: healthConfig.healthFolder,
+        decisionsPath: healthConfig.decisionsPath,
+        dailyNotesEnvSettings: {},
+      })
+    : undefined
   const { instructions, description } = buildServerMetadata(
     config,
-    computeEnabledToolNames(config, safety),
+    computeEnabledToolNames(config, safety, health),
   )
   const server = new McpServer({ name: "vault-cortex", version: "0.0.0" }, { instructions })
   const registrationContext = {
@@ -168,6 +194,7 @@ export const captureToolSurface = async (combo: SurfaceCombo): Promise<SurfaceCa
     logger: silentLogger,
     config,
     safety,
+    health,
   }
   registerTools(registrationContext)
   registerPrompts(registrationContext)

@@ -18,7 +18,7 @@
 
 **Vault Cortex** is a standalone MCP server that gives any AI agent **hybrid search, task management, structured memory, and read/write access** to your [Obsidian](https://obsidian.md) vault, from your laptop or your phone. No plugins, no running Obsidian, no separate bridge. One Docker container, your vault folder, a full tool suite + guided prompts. Run it on a remote server with Obsidian Sync, and the same vault is accessible from your phone, claude.ai, or any remote MCP client, secured with OAuth 2.1. Deploy it with one click or self-host it; either way, the vault is always yours.
 
-**Contents** — [What you get](#what-you-get) · [Quick Start](#quick-start) · [One-click Deploy](#remote-access-from-anywhere) · [How It Works](#how-it-works) · [Hybrid Search](#hybrid-search) · [Memory](#memory) · [Tasks](#tasks) · [Files](#files) · [Tools](#tools) · [Prompts](#prompts) · [Properties](#properties) · [Configuration](#configuration) · [Daily Notes](#daily-notes) · [Data Integrity](#data-integrity) · [Authentication](#authentication) · [Deployment Options](#deployment-options) · [Community Deployments](#community-deployments)
+**Contents** — [What you get](#what-you-get) · [Quick Start](#quick-start) · [One-click Deploy](#remote-access-from-anywhere) · [How It Works](#how-it-works) · [Hybrid Search](#hybrid-search) · [Memory](#memory) · [Tasks](#tasks) · [Files](#files) · [Tools](#tools) · [Prompts](#prompts) · [Properties](#properties) · [Configuration](#configuration) · [Daily Notes](#daily-notes) · [Health Data](#health-data-whoop) · [Data Integrity](#data-integrity) · [Authentication](#authentication) · [Deployment Options](#deployment-options) · [Community Deployments](#community-deployments)
 
 ## What you get
 
@@ -323,10 +323,13 @@ Reads and edits can work on part of a note, so a long note doesn't fill the agen
 |                 | `vault_move_file`                | Move or rename a non-markdown file, rewriting links across the vault                                                           |
 |                 | `vault_list_files`               | Browse the vault's non-markdown files with sizes and per-extension counts, filtered by folder, extension or glob               |
 | **Daily Notes** | `vault_get_daily_note`           | Today's (or any date's) daily note                                                                                             |
-| **Knowledge**   | `vault_find_context`             | One call before answering or writing: rules note, best notes with versions and backlinks, memory, likely folder                |
+| **Knowledge**   | `vault_find_context`             | One call before answering or writing: rules note, best notes with versions and backlinks, memory, likely folder, health alerts |
 |                 | `vault_update_knowledge_propose` | Check a set of changes against the vault and store them as a plan for the user to review — writes nothing                      |
 |                 | `vault_update_knowledge_apply`   | Apply a reviewed plan — refused if a note changed since, each change verified, logged and restorable                           |
 |                 | `vault_restore_version`          | List the earlier versions the server kept of a note, or put one back                                                           |
+| **Health**      | `health_overview`                | Your newest WHOOP values against your own 30-day baseline, with alerts and goal progress (`HEALTH_ENABLED`)                    |
+|                 | `health_days`                    | WHOOP values for a range of days, each with what its daily note and the decisions note recorded                                |
+|                 | `health_patterns`                | Which recorded habits and events go with better or worse sleep, recovery and HRV, with the day counts behind each              |
 
 ---
 
@@ -396,6 +399,17 @@ The server finds your daily notes the way Obsidian does, by the folder and filen
 - **Protected by default** — the daily notes folder is protected (no deletes, no moves in or out) and left out of orphan detection, except when your daily notes sit in the vault root or the **Default location for new notes** folder ([Data Integrity](#data-integrity) says why).
 
 In remote mode, turn on Obsidian Settings → Sync → **Vault configuration sync** on each device so the Daily notes settings reach the server. The [local](./deploy/local/README.md#daily-notes) and [remote](./deploy/remote/README.md#daily-notes) guides' Daily notes sections cover the Periodic Notes plugin, the `DAILY_NOTES_FOLDER` and `DAILY_NOTES_FORMAT` overrides, and the date format tokens the server can't reproduce.
+
+### Health data (WHOOP)
+
+With `HEALTH_ENABLED=true` and an app registered on developer.whoop.com, the server connects one WHOOP account (sign in at `<PUBLIC_URL>/whoop/connect`) and keeps its data for your agents:
+
+- **A note per day** — recovery, HRV, resting heart rate, sleep, strain and workouts land in `HEALTH_FOLDER` as properties and a short `Whoop` section; text you write below that section stays.
+- **Ask about your body** — `health_overview` compares your newest values with your own 30-day baseline and measures the goals in `Gesundheitsziele.md` in the health folder; `health_days` returns a range of days with what your daily notes and decisions note recorded about them; `health_patterns` shows which recorded habits and events go with better or worse sleep, recovery and HRV, with the day counts behind each.
+- **Alerts in the next conversation** — `vault_find_context` adds the active alerts (resting heart rate up with HRV down, three red recoveries in a row, poor sleep on three of four nights, a falling HRV trend), stated as deviations from your baseline, never as a diagnosis.
+- **Sealed outside the vault** — the WHOOP tokens and records are encrypted with AES-256-GCM (`HEALTH_ENCRYPTION_KEY`) on the data volume; only the day notes are in the vault.
+
+The [local](./deploy/local/README.md#configuration) and [remote](./deploy/remote/README.md#configuration) guides' Configuration tables list the WHOOP settings.
 
 ---
 

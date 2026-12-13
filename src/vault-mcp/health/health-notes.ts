@@ -1,14 +1,20 @@
-/** The vault note of one WHOOP day: properties for searches and Bases views,
- *  and a `## Whoop` section the sync owns. Text the owner adds outside that
- *  section stays when the sync writes the day again.
+/** The German text the health module writes for the owner:
+ *  - The vault note of one WHOOP day: properties for searches and Bases
+ *    views, and a `## Whoop` section the sync owns. Text the owner adds
+ *    outside that section stays when the sync writes the day again.
  *  - Every property the sync writes is listed on every write, with null for a
  *    value the day lacks, so a merge removes a value that is gone.
  *  - The note's name ends in ` Whoop`, so its date never shares a name with
- *    the daily note and `[[2026-12-13]]` keeps opening the daily note. */
+ *    the daily note and `[[2026-12-13]]` keeps opening the daily note.
+ *  - An alert reads as one sentence of deviations from the owner's own
+ *    baseline. Alerts about body signals end with the advice to see a doctor
+ *    when the values persist. */
 
 import { DateTime } from "luxon"
 import { parseHeadings } from "../obsidian-markdown/headings.js"
 import { splitIntoLines } from "../obsidian-markdown/lines.js"
+import { roundOrNull } from "./health-analysis.js"
+import type { BodySignal, HealthAlert } from "./health-analysis.js"
 import type { HealthDay, RecoveryMetrics, SleepMetrics, WorkoutSummary } from "./health-days.js"
 
 const DAY_NOTE_TYPE = "whoop-tag"
@@ -59,13 +65,7 @@ export const dayNotePath = (healthFolder: string, date: string): string => {
   return `${healthFolder}/Whoop/${date.slice(0, 4)}/${date} Whoop.md`
 }
 
-const roundTo = (value: number | null | undefined, digits: number): number | null => {
-  if (value === null || value === undefined) return null
-  const factor = 10 ** digits
-  return Math.round(value * factor) / factor
-}
-
-const toHours = (milliseconds: number): number | null => roundTo(milliseconds / MS_PER_HOUR, 1)
+const toHours = (milliseconds: number): number | null => roundOrNull(milliseconds / MS_PER_HOUR, 1)
 
 const toMinutes = (milliseconds: number): number => Math.round(milliseconds / MS_PER_MINUTE)
 
@@ -73,7 +73,7 @@ const toKilocalories = (kilojoule: number): number =>
   Math.round(kilojoule / KILOJOULES_PER_KILOCALORIE)
 
 /** `HH:mm` of a local ISO time. */
-const toClockTime = (localIso: string): string => {
+export const toClockTime = (localIso: string): string => {
   return DateTime.fromISO(localIso, { setZone: true }).toFormat("HH:mm")
 }
 
@@ -94,11 +94,11 @@ export const toSportName = (sport: string): string => {
 }
 
 const renderRecoveryProperties = (recovery: RecoveryMetrics | null): Record<string, unknown> => ({
-  recovery: roundTo(recovery?.score, 0),
-  hrv: roundTo(recovery?.hrvMs, 1),
-  ruhepuls: roundTo(recovery?.restingHeartRate, 0),
-  spo2: roundTo(recovery?.spo2Percent, 1),
-  hauttemperatur: roundTo(recovery?.skinTempCelsius, 1),
+  recovery: roundOrNull(recovery?.score, 0),
+  hrv: roundOrNull(recovery?.hrvMs, 1),
+  ruhepuls: roundOrNull(recovery?.restingHeartRate, 0),
+  spo2: roundOrNull(recovery?.spo2Percent, 1),
+  hauttemperatur: roundOrNull(recovery?.skinTempCelsius, 1),
   kalibrierung: recovery?.calibrating ? true : null,
 })
 
@@ -124,15 +124,15 @@ const renderSleepProperties = (sleep: SleepMetrics | null): Record<string, unkno
   const sleepProperties: Record<(typeof SLEEP_PROPERTY_KEYS)[number], unknown> = {
     schlaf_stunden: toHours(sleep.asleepMs),
     schlafbedarf_stunden: toHours(sleep.needMs),
-    schlaf_leistung: roundTo(sleep.performancePercent, 0),
-    schlaf_effizienz: roundTo(sleep.efficiencyPercent, 0),
-    schlaf_konstanz: roundTo(sleep.consistencyPercent, 0),
+    schlaf_leistung: roundOrNull(sleep.performancePercent, 0),
+    schlaf_effizienz: roundOrNull(sleep.efficiencyPercent, 0),
+    schlaf_konstanz: roundOrNull(sleep.consistencyPercent, 0),
     tiefschlaf_minuten: toMinutes(sleep.deepMs),
     rem_minuten: toMinutes(sleep.remMs),
     leichtschlaf_minuten: toMinutes(sleep.lightMs),
     wach_minuten: toMinutes(sleep.awakeMs),
     stoerungen: sleep.disturbances,
-    atemfrequenz: roundTo(sleep.respiratoryRate, 1),
+    atemfrequenz: roundOrNull(sleep.respiratoryRate, 1),
     einschlafen: toClockTime(sleep.start),
     aufwachen: toClockTime(sleep.end),
   }
@@ -144,10 +144,10 @@ const renderStrainProperties = (day: HealthDay): Record<string, unknown> => {
   const hasActivity = strain !== null || workouts.length > 0
 
   return {
-    strain: roundTo(strain?.score, 1),
+    strain: roundOrNull(strain?.score, 1),
     kalorien: strain ? toKilocalories(strain.kilojoule) : null,
-    puls_durchschnitt: roundTo(strain?.averageHeartRate, 0),
-    puls_max: roundTo(strain?.maxHeartRate, 0),
+    puls_durchschnitt: roundOrNull(strain?.averageHeartRate, 0),
+    puls_max: roundOrNull(strain?.maxHeartRate, 0),
     workouts: hasActivity ? workouts.length : null,
   }
 }
@@ -290,4 +290,54 @@ export const mergeWhoopSection = (
   // with a newline when nothing follows it.
   const tail = ownerTextStart === -1 ? [""] : ["", ...linesAfter.slice(ownerTextStart)]
   return [...linesBefore, ...sectionLines, ...tail].join("\n")
+}
+
+const MEDICAL_ADVICE =
+  "Halten die Werte an oder fühlst du dich unwohl, lass das ärztlich abklären."
+
+/** `13.12.` of an ISO date. */
+const formatShortDate = (isoDate: string): string => {
+  return DateTime.fromISO(isoDate).toFormat("dd.MM.")
+}
+
+/** `seit 11.12.` for a run of days, `am 13.12.` for a single day. */
+const formatSpan = (since: string, date: string): string => {
+  return since === date ? `am ${formatShortDate(date)}` : `seit ${formatShortDate(since)}`
+}
+
+const formatSignedPercent = (value: number, baseline: number): string => {
+  const percent = Math.round((value / baseline - 1) * 100)
+  return percent < 0 ? `−${Math.abs(percent)} %` : `+${percent} %`
+}
+
+const describeBodySignal = (signal: BodySignal): string => {
+  const value = formatNumber(signal.value)
+  const baseline = formatNumber(signal.baseline)
+
+  switch (signal.metric) {
+    case "resting_heart_rate":
+      return `Ruhepuls ${value} statt üblich ${baseline}`
+    case "hrv":
+      return `HRV ${value} ms statt üblich ${baseline} ms`
+    case "respiratory_rate":
+      return `Atemfrequenz ${value}/min statt üblich ${baseline}/min`
+    case "skin_temp":
+      return `Hauttemperatur ${value} °C statt üblich ${baseline} °C`
+  }
+}
+
+/** One sentence for the owner, naming deviations and never a condition. */
+export const describeAlert = (alert: HealthAlert): string => {
+  const span = formatSpan(alert.since, alert.date)
+
+  switch (alert.kind) {
+    case "body_strain":
+      return `Körperwerte außerhalb deines Normalbereichs (${span}): ${alert.signals.map(describeBodySignal).join(", ")}. ${MEDICAL_ADVICE}`
+    case "low_recovery":
+      return `Erholung ${alert.recoveries.length} Tage in Folge im roten Bereich (${span}): ${alert.recoveries.map((recovery) => `${formatNumber(Math.round(recovery))} %`).join(", ")}. ${MEDICAL_ADVICE}`
+    case "sleep_deficit":
+      return `In ${alert.poorNights} der letzten ${alert.nights} Nächte zu wenig Schlaf (Schlafleistung unter 70 %, ${span}).`
+    case "hrv_decline":
+      return `HRV ${span} im Mittel ${formatNumber(alert.recentMedian)} ms statt üblich ${formatNumber(alert.baseline)} ms (${formatSignedPercent(alert.recentMedian, alert.baseline)}). ${MEDICAL_ADVICE}`
+  }
 }

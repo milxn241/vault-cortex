@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import { computeContentVersion } from "../../safety/content-version.js"
 import { knowledgeContext } from "../find-context.js"
 import { logger } from "../../../logger.js"
+import type { Logger } from "../../../logger.js"
+import type { AlertSummary } from "../../health/health-queries.js"
 
 const RULES_PATH = "Rules.md"
 const RULES_TEXT = "# Rules\n\nnewest entries go on top\n"
@@ -30,6 +32,8 @@ const search = {
 const findContext = async (params: {
   vaultPath: string
   hasSeenRulesVersion: (version: string) => boolean
+  readHealthAlerts?: (contextLogger: Logger) => AlertSummary[]
+  logger?: Logger
 }): ReturnType<typeof knowledgeContext.findContext> => {
   return knowledgeContext.findContext(
     {
@@ -41,8 +45,9 @@ const findContext = async (params: {
       memoryEnabled: false,
       rulesNotePath: RULES_PATH,
       hasSeenRulesVersion: params.hasSeenRulesVersion,
+      readHealthAlerts: params.readHealthAlerts,
     },
-    logger,
+    params.logger ?? logger,
   )
 }
 
@@ -76,5 +81,58 @@ describe("vault_find_context rules note", () => {
     const result = await findContext({ vaultPath, hasSeenRulesVersion: () => false })
 
     expect(result.rules_note).toBeNull()
+  })
+})
+
+describe("vault_find_context health alerts", () => {
+  const sleepAlert: AlertSummary = {
+    kind: "sleep_deficit",
+    since: "2026-12-10",
+    date: "2026-12-13",
+    message: "In 3 der letzten 4 Nächte zu wenig Schlaf (Schlafleistung unter 70 %, seit 10.12.).",
+  }
+
+  it("adds the active health alerts whatever the query", async () => {
+    const vaultPath = await createVault()
+
+    const result = await findContext({
+      vaultPath,
+      hasSeenRulesVersion: () => false,
+      readHealthAlerts: () => [sleepAlert],
+    })
+
+    expect(result.health_alerts).toEqual([sleepAlert])
+  })
+
+  it("leaves health_alerts out when no alert is active", async () => {
+    const vaultPath = await createVault()
+    const readHealthAlerts = vi.fn(() => [])
+
+    const result = await findContext({ vaultPath, hasSeenRulesVersion: () => false, readHealthAlerts })
+
+    expect(readHealthAlerts).toHaveBeenCalledTimes(1)
+    expect(Object.keys(result)).not.toContain("health_alerts")
+  })
+
+  it("answers without health alerts and warns when they cannot be read", async () => {
+    const vaultPath = await createVault()
+    const warn = vi.fn()
+    const contextLogger: Logger = { ...logger, warn, child: () => contextLogger }
+
+    const result = await findContext({
+      vaultPath,
+      hasSeenRulesVersion: () => false,
+      readHealthAlerts: () => {
+        throw new Error("health store unreadable")
+      },
+      logger: contextLogger,
+    })
+
+    expect(Object.keys(result)).not.toContain("health_alerts")
+    expect(result.rules_note).toBeNull()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith("find_context_health_alerts_failed", {
+      error: "[Error]: health store unreadable",
+    })
   })
 })

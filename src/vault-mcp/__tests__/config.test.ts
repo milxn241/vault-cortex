@@ -856,8 +856,35 @@ describe("loadHealthConfig", () => {
       encryptionKey: Buffer.alloc(32, 1),
       healthFolder: "08 - Gesundheit",
       syncIntervalMinutes: 120,
+      decisionsPath: "03 - Persönliches/Decisions.md",
       whoopBaseUrl: "https://api.prod.whoop.com",
     })
+  })
+
+  it("reads a decisions note path with backslashes as folder separators", () => {
+    const healthConfig = loadHealthConfig({
+      ...ENABLED_ENV,
+      HEALTH_DECISIONS_PATH: " Notes\\Decisions.md ",
+    })
+
+    expect(healthConfig?.decisionsPath).toBe("Notes/Decisions.md")
+  })
+
+  it("turns the decisions note off with none", () => {
+    const healthConfig = loadHealthConfig({ ...ENABLED_ENV, HEALTH_DECISIONS_PATH: "none" })
+
+    expect(healthConfig?.decisionsPath).toBeNull()
+  })
+
+  it.each([
+    { label: "a path that is not a note", path: "Notes/Decisions.txt" },
+    { label: "a path that leaves the vault", path: "../Decisions.md" },
+  ])("refuses $label as the decisions note", ({ path }) => {
+    expect(() => loadHealthConfig({ ...ENABLED_ENV, HEALTH_DECISIONS_PATH: path })).toThrow(
+      new Error(
+        'env-var: "HEALTH_DECISIONS_PATH" must be "none" or a vault-relative path ending in .md',
+      ),
+    )
   })
 
   it("reads a set folder, interval and API origin", () => {

@@ -486,6 +486,9 @@ export type HealthConfig = Readonly<{
   healthFolder: string
   /** Minutes between two WHOOP syncs. Set via HEALTH_SYNC_INTERVAL_MINUTES. */
   syncIntervalMinutes: number
+  /** The note whose dated headings record the owner's decisions, or null for
+   *  none. Set via HEALTH_DECISIONS_PATH (`none` turns it off). */
+  decisionsPath: string | null
   /** WHOOP's API origin. Set via WHOOP_BASE_URL, which tests point at a
    *  local stand-in. */
   whoopBaseUrl: string
@@ -533,6 +536,24 @@ export const loadHealthConfig = (
     throw new Error('env-var: "HEALTH_SYNC_INTERVAL_MINUTES" must be greater than 0')
   }
 
+  const decisionsPathRaw = envVar
+    .from(env)
+    .get("HEALTH_DECISIONS_PATH")
+    .default("03 - Persönliches/Decisions.md")
+    .asString()
+    .trim()
+  const decisionsPath =
+    decisionsPathRaw === "none" ? null : toCanonicalVaultPath(toForwardSlashes(decisionsPathRaw))
+
+  if (
+    decisionsPath !== null &&
+    (!decisionsPath.endsWith(".md") || decisionsPath.split("/").includes(".."))
+  ) {
+    throw new Error(
+      'env-var: "HEALTH_DECISIONS_PATH" must be "none" or a vault-relative path ending in .md',
+    )
+  }
+
   const whoopBaseUrl = stripTrailingSlashes(
     envVar.from(env).get("WHOOP_BASE_URL").default("https://api.prod.whoop.com").asUrlString(),
   )
@@ -543,6 +564,7 @@ export const loadHealthConfig = (
     encryptionKey,
     healthFolder,
     syncIntervalMinutes,
+    decisionsPath,
     whoopBaseUrl,
   })
 }

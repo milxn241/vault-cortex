@@ -10,7 +10,7 @@
 
 import type { Prompt, Tool } from "@modelcontextprotocol/sdk/types.js"
 import { fileURLToPath } from "node:url"
-import { captureToolSurface } from "./tool-surface-capture.js"
+import { captureToolSurface, HEALTH_ON_ENV } from "./tool-surface-capture.js"
 import packageJson from "../package.json" with { type: "json" }
 import serverJson from "../server.json" with { type: "json" }
 
@@ -96,10 +96,11 @@ const toManifestPrompt = (prompt: Prompt): ManifestPrompt => {
  * tracks the same metadata as the npm package and the MCP registry entry.
  */
 export const buildLobehubManifest = async (): Promise<LobehubManifest> => {
-  // An empty env rather than process.env: MEMORY_ENABLED and FILE_TOOLS_ENABLED
-  // default on, so the listing advertises the full surface and whoever runs the
-  // sync can't narrow what gets published with their own shell exports.
-  const capture = await captureToolSurface({ name: "default", env: {} })
+  // A fixed env rather than process.env: MEMORY_ENABLED and FILE_TOOLS_ENABLED
+  // default on and HEALTH_ON_ENV adds the opt-in health tools, so the listing
+  // advertises the full surface and whoever runs the sync can't narrow what
+  // gets published with their own shell exports.
+  const capture = await captureToolSurface({ name: "health-on", env: HEALTH_ON_ENV })
 
   return {
     author: GITHUB_OWNER,

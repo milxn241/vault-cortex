@@ -2,7 +2,8 @@
  *  before answering or writing about a topic: the rules note (in full the
  *  first time a session sees its current version), the best
  *  matching notes with their versions and backlinks, matching memory entries,
- *  and the folder the topic most likely belongs in. */
+ *  the folder the topic most likely belongs in, and the active health alerts
+ *  whatever the topic, so the next conversation raises them. */
 
 import { posix } from "node:path"
 import type { MemoryRecallEntry, SearchIndex, SearchResult } from "../search/search-index.js"
@@ -11,6 +12,7 @@ import { resolveSafePath } from "../vault-operations/vault-filesystem.js"
 import { readContentWithVersion } from "../safety/content-version.js"
 import { assertVisibleStoredPath } from "../vault-operations/stored-path.js"
 import { describeErrorForLog } from "../../utils/describe-error.js"
+import type { AlertSummary } from "../health/health-queries.js"
 
 type ContextSearch = Pick<SearchIndex, "hybridSearch" | "getBacklinks" | "memoryRecall">
 
@@ -39,7 +41,10 @@ type FindContextResult = {
   memory?: MemoryRecallEntry[]
   likely_folder?: string
   shared_tags?: string[]
+  health_alerts?: AlertSummary[]
 }
+
+type ReadHealthAlerts = (logger: Logger) => AlertSummary[]
 
 // Backlinks for the leading results only: they show how a topic is wired in,
 // and the tail of a result list rarely matters for that.
@@ -109,6 +114,9 @@ const findContext = async (
     /** True when the calling session already saw this version of the rules
      *  note; otherwise its full text is returned. */
     hasSeenRulesVersion: (version: string) => boolean
+    /** The active health alerts; undefined while the server keeps no health
+     *  data. */
+    readHealthAlerts: ReadHealthAlerts | undefined
   },
   logger: Logger,
 ): Promise<FindContextResult> => {
@@ -158,6 +166,9 @@ const findContext = async (
   const memory = params.memoryEnabled ? await recallMemory({ search, query }, logger) : undefined
   const likelyFolder = findLikelyFolder(noteResults)
   const sharedTags = findSharedTags(noteResults)
+  const healthAlerts = params.readHealthAlerts
+    ? readHealthAlertsOrNone(params.readHealthAlerts, logger)
+    : []
 
   return {
     query,
@@ -167,6 +178,21 @@ const findContext = async (
     ...(memory && memory.length > 0 ? { memory } : {}),
     ...(likelyFolder ? { likely_folder: likelyFolder } : {}),
     ...(sharedTags.length > 0 ? { shared_tags: sharedTags } : {}),
+    ...(healthAlerts.length > 0 ? { health_alerts: healthAlerts } : {}),
+  }
+}
+
+/** The active health alerts; an empty list when they cannot be read, so a
+ *  health data problem never hides the note results. */
+const readHealthAlertsOrNone = (
+  readHealthAlerts: ReadHealthAlerts,
+  logger: Logger,
+): AlertSummary[] => {
+  try {
+    return readHealthAlerts(logger)
+  } catch (error) {
+    logger.warn("find_context_health_alerts_failed", describeErrorForLog(error))
+    return []
   }
 }
 
