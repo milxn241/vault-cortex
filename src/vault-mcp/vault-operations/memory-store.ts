@@ -34,7 +34,7 @@ import { parseLeadingCallout } from "../obsidian-markdown/callouts.js"
 import type { LeadingCallout } from "../obsidian-markdown/callouts.js"
 import { findEndBeforeTrailingComment, parseHeadings } from "../obsidian-markdown/headings.js"
 import { splitIntoLines } from "../obsidian-markdown/lines.js"
-import { isWithinEditDistance } from "../../utils/levenshtein-distance.js"
+import { isWithinEditDistance, nearMissEditBudget } from "../../utils/levenshtein-distance.js"
 import { DateTime } from "luxon"
 import type { Logger } from "../../logger.js"
 
@@ -270,20 +270,6 @@ const sectionComparisonForm = (sectionName: string): string => {
 /** Matches every digit run so the near-miss guard can exempt sections that
  *  differ only in their numbers ("2025" vs "2026"). */
 const DIGIT_RUN_PATTERN = /\d+/g
-
-/** Edit-distance budget for fuzzy near-miss detection, scaled to the shorter
- *  of the two names (canonical suffix excluded).
- *  - Very short names get no fuzzy budget, because "A" and "B" are distinct
- *    sections, not typos of each other.
- *  - Long prose headings tolerate the common slips (dropped letter, stray
- *    plural, transposed pair).
- *  - One edit is allowed from 4 characters and two from 8, so the budget
- *    never exceeds a quarter of the name. */
-const nearMissEditBudget = (shorterNameLength: number): number => {
-  if (shorterNameLength <= 3) return 0
-  if (shorterNameLength <= 7) return 1
-  return 2
-}
 
 /** Finds an existing H2 section whose heading the requested name is likely a
  *  mangled form of — an HTML-entity slip, a case/whitespace/suffix variation,

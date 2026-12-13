@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { isWithinEditDistance } from "../levenshtein-distance.js"
+import { isWithinEditDistance, nearMissEditBudget } from "../levenshtein-distance.js"
 
 /** The full-table Levenshtein distance, written here as the test's oracle so
  *  the banded walk is never checked against itself. */
@@ -114,5 +114,18 @@ describe("isWithinEditDistance", () => {
     })
 
     expect(disagreements).toEqual([])
+  })
+})
+
+describe("nearMissEditBudget", () => {
+  it.each([
+    { label: "an empty name", shorterNameLength: 0, budget: 0 },
+    { label: "a 3-character name", shorterNameLength: 3, budget: 0 },
+    { label: "a 4-character name", shorterNameLength: 4, budget: 1 },
+    { label: "a 7-character name", shorterNameLength: 7, budget: 1 },
+    { label: "an 8-character name", shorterNameLength: 8, budget: 2 },
+    { label: "a 40-character name", shorterNameLength: 40, budget: 2 },
+  ])("allows $budget edits for $label", ({ shorterNameLength, budget }) => {
+    expect(nearMissEditBudget(shorterNameLength)).toBe(budget)
   })
 })

@@ -611,6 +611,14 @@ the rules hold for every client without depending on the model's discipline.
   `change-log.ts` (one line per applied plan above the log's newest entry,
   snapshotted and audited; skipped when the plan edits the log itself) and
   `version-restore.ts`.
+  - **Duplicate titles** — propose asks for the user's yes when a new note's
+    title matches an existing note's (`isPossibleDuplicateTitle`): equal once
+    letter case, spaces and punctuation are ignored, one holding the other as
+    whole words ("Garden" in "Garden Plan", not "Health" in "Healthcare"), or
+    within `nearMissEditBudget` edits. Notes in the templates folder never
+    match, titles that differ only in their numbers (one note per day) never
+    match, and a title of numbers alone, such as a date, matches only an
+    equal title.
 
 ## Health Data
 

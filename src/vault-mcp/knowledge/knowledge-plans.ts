@@ -1,8 +1,9 @@
 /** Knowledge updates in two steps, so no change lands unseen:
  *  1. propose: every change is checked against the vault as it is now
- *     (target exists or not, old text found exactly once, no secrets, no
- *     duplicate note), the current versions are pinned, and the plan is
- *     stored with a preview for the user;
+ *     (target exists or not, old text found exactly once, no secrets), each
+ *     new note's title is compared with the titles already in the vault, the
+ *     current versions are pinned, and the plan is stored with a preview for
+ *     the user;
  *  2. apply: the plan runs only if no target changed since the proposal and,
  *     when the plan asks for it, the user confirmed. Each change keeps the
  *     earlier version in history, is verified after writing, and is audited. */
@@ -13,6 +14,7 @@ import { join, posix } from "node:path"
 import { DateTime } from "luxon"
 import type { Logger } from "../../logger.js"
 import type { SearchIndex } from "../search/search-index.js"
+import { foldName } from "../search/search-helpers.js"
 import type { VaultConfig } from "../config.js"
 import {
   resolveSafePath,
@@ -28,6 +30,7 @@ import type { SafetyServices } from "../safety/safety-services.js"
 import { changeLog, formatChangeLogLine } from "./change-log.js"
 import { describeError, describeErrorForLog } from "../../utils/describe-error.js"
 import { isErrnoException } from "../../utils/is-errno-exception.js"
+import { isWithinEditDistance, nearMissEditBudget } from "../../utils/levenshtein-distance.js"
 
 type KnowledgeAction = "CREATE" | "UPDATE" | "APPEND" | "DELETE" | "IGNORE"
 
@@ -98,8 +101,6 @@ const CONFIRMATION_NOTE_THRESHOLD = 3
 // Characters of old and new text the preview shows per change.
 const PREVIEW_TEXT_LIMIT = 400
 
-const DUPLICATE_CANDIDATE_LIMIT = 3
-
 const WRITER_TAGS: ReadonlySet<string> = new Set(["claude", "chatgpt"])
 
 const isoNow = (): string => {
@@ -152,32 +153,33 @@ const readTemplatesFolder = async (vaultPath: string, logger: Logger): Promise<s
 
 type PlanContext = {
   vaultPath: string
-  search: Pick<SearchIndex, "hybridSearch" | "recordTrashEntry" | "deleteTrashEntry">
+  search: Pick<SearchIndex, "recordTrashEntry" | "deleteTrashEntry">
   config: VaultConfig
   safety: SafetyServices
 }
 
+/** How the plan's messages name a change. */
+const changeLabel = (request: ChangeRequest): string => {
+  return `${request.action} ${request.path ?? "(no path)"}`
+}
+
 /** Checks one change against the vault and returns it pinned to the version
- *  it was checked against, plus the problems that block the plan and the
- *  notes that only inform it. */
+ *  it was checked against, plus the problems that block the plan. */
 const checkChange = async (
   context: PlanContext,
   request: ChangeRequest,
-  logger: Logger,
   // eslint-disable-next-line complexity -- one flat check list per action reads better split by action than across helpers
-): Promise<{ change: PlannedChange; errors: string[]; warnings: string[] }> => {
+): Promise<{ change: PlannedChange; errors: string[] }> => {
   const errors: string[] = []
-  const warnings: string[] = []
-  const label = `${request.action} ${request.path ?? "(no path)"}`
+  const label = changeLabel(request)
 
   if (request.action === "IGNORE") {
-    return { change: { ...request, baseVersion: null }, errors, warnings }
+    return { change: { ...request, baseVersion: null }, errors }
   }
   if (!request.path) {
     return {
       change: { ...request, baseVersion: null },
       errors: [`${label}: path is required`],
-      warnings,
     }
   }
   if (!request.path.endsWith(".md")) {
@@ -194,7 +196,7 @@ const checkChange = async (
   })()
 
   if (!canonicalPath) {
-    return { change: { ...request, baseVersion: null }, errors, warnings }
+    return { change: { ...request, baseVersion: null }, errors }
   }
   if (isInsideFolder(canonicalPath, context.config.memoryDir)) {
     errors.push(
@@ -210,18 +212,6 @@ const checkChange = async (
     case "CREATE": {
       if (current) errors.push(`${label}: a note already exists there; use UPDATE or APPEND`)
       if (!request.body?.trim()) errors.push(`${label}: body is required`)
-      const title = posix.basename(canonicalPath, ".md")
-      const similar = await context.search.hybridSearch(
-        { query: title, limit: DUPLICATE_CANDIDATE_LIMIT },
-        logger,
-      )
-      const candidates = similar.results
-        .filter((result) => result.kind === "note" && result.path !== canonicalPath)
-        .map((result) => result.path)
-
-      if (candidates.length > 0) {
-        warnings.push(`${label}: check for duplicates first: ${candidates.join(", ")}`)
-      }
       break
     }
     case "UPDATE": {
@@ -257,7 +247,124 @@ const checkChange = async (
     }
   }
 
-  return { change, errors, warnings }
+  return { change, errors }
+}
+
+/** Matches one word of a note title, a run of letters, combining marks and
+ *  digits. Spaces, punctuation and symbols only separate words. */
+const TITLE_WORD_PATTERN = /[\p{L}\p{M}\p{N}]+/gu
+
+/** Matches each run of digits in a title, so titles that differ only in
+ *  their numbers can be told apart. */
+const NUMBER_RUN_PATTERN = /\p{N}+/gu
+
+/** A note's title, its file name without .md, as the duplicate check
+ *  compares it. */
+type TitleForm = {
+  /** The title's words in lower case, joined without spaces or punctuation. */
+  compact: string
+  /** The offsets in compact where one of the title's words starts or ends. */
+  wordBoundaries: ReadonlySet<number>
+  /** compact without its digits. */
+  compactWithoutNumbers: string
+}
+
+/** The note's title form, or null when the title holds no letter or digit
+ *  to compare. */
+const readTitleForm = (notePath: string): TitleForm | null => {
+  const words = foldName(posix.basename(notePath, ".md")).match(TITLE_WORD_PATTERN) ?? []
+  const compact = words.join("")
+
+  if (!compact) return null
+
+  const wordEnds = words.map((unusedWord, index) => words.slice(0, index + 1).join("").length)
+  return {
+    compact,
+    wordBoundaries: new Set([0, ...wordEnds]),
+    compactWithoutNumbers: compact.replace(NUMBER_RUN_PATTERN, ""),
+  }
+}
+
+/** Whether a run of outer's words spells inner. "Garden" is in "Garden
+ *  Plan", but "Health" is not in "Healthcare". */
+const holdsAsWholeWords = (outer: TitleForm, inner: TitleForm): boolean => {
+  return [...outer.wordBoundaries].some((start) => {
+    const end = start + inner.compact.length
+    return outer.wordBoundaries.has(end) && outer.compact.startsWith(inner.compact, start)
+  })
+}
+
+/** Whether an existing note's title makes it a possible duplicate of a new
+ *  note. It does when:
+ *  - the titles are equal once letter case, spaces and punctuation are
+ *    ignored;
+ *  - one title holds the other as whole words;
+ *  - or they are within nearMissEditBudget edits of each other.
+ *  Titles that differ only in their numbers name separate notes by design
+ *  (one per day, year or part), and a title of numbers alone, such as a
+ *  date, matches only an equal title. */
+const isPossibleDuplicateTitle = (newTitle: TitleForm, existingTitle: TitleForm): boolean => {
+  if (newTitle.compact === existingTitle.compact) return true
+
+  const onlyNumbersDiffer = newTitle.compactWithoutNumbers === existingTitle.compactWithoutNumbers
+  const eitherIsNumbersOnly =
+    !newTitle.compactWithoutNumbers || !existingTitle.compactWithoutNumbers
+
+  if (onlyNumbersDiffer || eitherIsNumbersOnly) return false
+
+  const oneHoldsTheOther =
+    holdsAsWholeWords(newTitle, existingTitle) || holdsAsWholeWords(existingTitle, newTitle)
+
+  if (oneHoldsTheOther) return true
+
+  const shorterTitleLength = Math.min(newTitle.compact.length, existingTitle.compact.length)
+  return isWithinEditDistance({
+    first: newTitle.compact,
+    second: existingTitle.compact,
+    maxDistance: nearMissEditBudget(shorterTitleLength),
+  })
+}
+
+/** One warning for each new note whose title an existing note's title may
+ *  duplicate (isPossibleDuplicateTitle), listing those notes. Notes in the
+ *  templates folder are left out, because a template is a pattern for notes
+ *  and not a note a new one could duplicate. */
+const findDuplicateWarnings = async (
+  context: PlanContext,
+  changes: readonly PlannedChange[],
+  logger: Logger,
+): Promise<string[]> => {
+  const newNotes = changes
+    .filter((change) => change.action === "CREATE")
+    .flatMap((change) => {
+      const title = change.canonicalPath ? readTitleForm(change.canonicalPath) : null
+      return title ? [{ change, title }] : []
+    })
+
+  if (newNotes.length === 0) return []
+
+  const [notePaths, templatesFolder] = await Promise.all([
+    vaultFs.listNotes({ vaultPath: context.vaultPath }, logger),
+    readTemplatesFolder(context.vaultPath, logger),
+  ])
+  const isTemplate = (notePath: string): boolean => {
+    return templatesFolder !== null && isInsideFolder(notePath, templatesFolder)
+  }
+  const existingNotes = notePaths
+    .filter((notePath) => !isTemplate(notePath))
+    .flatMap((notePath) => {
+      const title = readTitleForm(notePath)
+      return title ? [{ notePath, title }] : []
+    })
+
+  return newNotes.flatMap(({ change, title: newTitle }) => {
+    const candidatePaths = existingNotes
+      .filter((existingNote) => isPossibleDuplicateTitle(newTitle, existingNote.title))
+      .map((existingNote) => existingNote.notePath)
+
+    if (candidatePaths.length === 0) return []
+    return [`${changeLabel(change)}: check for duplicates first: ${candidatePaths.join(", ")}`]
+  })
 }
 
 const textsOf = (request: ChangeRequest): string[] => {
@@ -297,11 +404,8 @@ const propose = async (
   params: { summary: string; changes: readonly ChangeRequest[]; identity: ClientIdentity },
   logger: Logger,
 ): Promise<ProposeResult> => {
-  const checked = await Promise.all(
-    params.changes.map((request) => checkChange(context, request, logger)),
-  )
+  const checked = await Promise.all(params.changes.map((request) => checkChange(context, request)))
   const errors = checked.flatMap((entry) => entry.errors)
-  const warnings = checked.flatMap((entry) => entry.warnings)
   const changes = checked.map((entry) => entry.change)
   const targetPaths = changes
     .filter((change) => change.action !== "IGNORE")
@@ -335,6 +439,7 @@ const propose = async (
     throw new Error(`plan rejected:\n- ${errors.join("\n- ")}`)
   }
 
+  const warnings = await findDuplicateWarnings(context, changes, logger)
   const confirmationReasons: string[] = []
 
   if (targetPaths.length > CONFIRMATION_NOTE_THRESHOLD) {
