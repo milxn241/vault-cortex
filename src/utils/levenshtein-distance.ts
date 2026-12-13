@@ -100,3 +100,17 @@ export const isWithinEditDistance = (params: {
 
   return readCell(previousRow, second.length) <= maxDistance
 }
+
+/** The most edits two names may be apart and still count as one name typed
+ *  with a slip, scaled to the shorter name's length.
+ *  - Names of up to 3 characters get none, because "A" and "B" are distinct
+ *    names, not typos of each other.
+ *  - Longer names tolerate the common slips (dropped letter, stray plural,
+ *    transposed pair).
+ *  - One edit is allowed from 4 characters and two from 8, so the budget
+ *    never exceeds a quarter of the name. */
+export const nearMissEditBudget = (shorterNameLength: number): number => {
+  if (shorterNameLength <= 3) return 0
+  if (shorterNameLength <= 7) return 1
+  return 2
+}
