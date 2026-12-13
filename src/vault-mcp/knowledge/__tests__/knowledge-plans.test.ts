@@ -1,6 +1,6 @@
 import { describe, it, expect, onTestFinished, vi } from "vitest"
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 import { DateTime } from "luxon"
 import { loadConfig, loadSafetyConfig } from "../../config.js"
@@ -54,11 +54,6 @@ const createFixture = async (env: Record<string, string> = {}): Promise<Fixture>
   onTestFinished(() => safety.store.close())
 
   const search = {
-    hybridSearch: vi.fn(async () => ({
-      results: [],
-      search_mode: "fts" as const,
-      reranked: false,
-    })),
     recordTrashEntry: vi.fn(),
     deleteTrashEntry: vi.fn(),
   }
@@ -294,6 +289,159 @@ describe("knowledge plans", () => {
     expect(await readFile(join(vaultPath, "Ideas/Garden.md"), "utf8")).toBe(
       `---\ncreated: ${today}\ntype: idee\ntags:\n  - garten\n  - chatgpt\nupdated: ${today}\nupdated_by: chatgpt\n---\n# Garden\n\nRaised beds.\n`,
     )
+  })
+})
+
+describe("duplicate check on new notes", () => {
+  const NEW_NOTE_PATH = "Inbox/Garden Plan.md"
+  const DUPLICATE_REASONS = ["possible duplicate notes"]
+
+  const writeNotes = async (vaultPath: string, notePaths: readonly string[]): Promise<void> => {
+    await Promise.all(
+      notePaths.map(async (notePath) => {
+        await mkdir(join(vaultPath, dirname(notePath)), { recursive: true })
+        await writeFile(join(vaultPath, notePath), "# Note\n")
+      }),
+    )
+  }
+
+  const proposeNewNote = async (
+    context: Fixture["context"],
+    notePath: string,
+  ): Promise<{
+    requiresUserConfirmation: boolean
+    confirmationReasons: string[] | undefined
+    warnings: string[] | undefined
+  }> => {
+    const proposal = await knowledgePlans.propose(
+      context,
+      {
+        summary: "new note",
+        changes: [{ action: "CREATE", path: notePath, body: "# Plan\n", reason: "new topic" }],
+        identity: CLAUDE,
+      },
+      logger,
+    )
+    return {
+      requiresUserConfirmation: proposal.requires_user_confirmation,
+      confirmationReasons: proposal.confirmation_reasons,
+      warnings: proposal.warnings,
+    }
+  }
+
+  it.each([
+    {
+      label: "the same title in another folder",
+      newPath: NEW_NOTE_PATH,
+      existingPath: "Archive/Garden Plan.md",
+    },
+    {
+      label: "the same title in other letter case, spacing and punctuation",
+      newPath: NEW_NOTE_PATH,
+      existingPath: "Archive/garden-plan.md",
+    },
+    {
+      label: "the same date title in another folder",
+      newPath: "Inbox/Updates/2026-12-13.md",
+      existingPath: "Journal/2026-12-13.md",
+    },
+    {
+      label: "a title that holds the new title",
+      newPath: NEW_NOTE_PATH,
+      existingPath: "Archive/Garden Plan Ideas.md",
+    },
+    {
+      label: "a title that the new title holds",
+      newPath: NEW_NOTE_PATH,
+      existingPath: "Archive/Garden.md",
+    },
+    {
+      label: "a title one typo away",
+      newPath: NEW_NOTE_PATH,
+      existingPath: "Archive/Gardn Plan.md",
+    },
+  ])("warns about $label and asks for the user's yes", async ({ newPath, existingPath }) => {
+    const { vaultPath, context } = await createFixture()
+    await writeNotes(vaultPath, [existingPath])
+
+    const result = await proposeNewNote(context, newPath)
+
+    expect(result).toEqual({
+      requiresUserConfirmation: true,
+      confirmationReasons: DUPLICATE_REASONS,
+      warnings: [`CREATE ${newPath}: check for duplicates first: ${existingPath}`],
+    })
+  })
+
+  it.each([
+    {
+      label: "notes with unrelated titles",
+      newPath: NEW_NOTE_PATH,
+      existingPaths: ["Ideas/Idea Collection.md", "System/Change Log.md"],
+    },
+    {
+      label: "a title found only inside a longer word",
+      newPath: "Inbox/Gardening Tips.md",
+      existingPaths: ["Archive/Garden.md"],
+    },
+    {
+      label: "another day's note of the same kind",
+      newPath: "Health/2026-12-13 Tracker.md",
+      existingPaths: ["Health/2026-12-12 Tracker.md"],
+    },
+    {
+      label: "the notes of other kinds on the day a date-named note is for",
+      newPath: "Inbox/Updates/2026-12-13.md",
+      existingPaths: ["Health/2026-12-13 Tracker.md", "Inbox/Updates/2026-12-12.md"],
+    },
+    {
+      label: "dated notes beside their overview note",
+      newPath: "Health/Tracker.md",
+      existingPaths: ["Health/2026-12-13 Tracker.md"],
+    },
+    {
+      label: "titles without a letter or digit",
+      newPath: "Inbox/---.md",
+      existingPaths: ["Archive/___.md"],
+    },
+  ])("does not warn about $label", async ({ newPath, existingPaths }) => {
+    const { vaultPath, context } = await createFixture()
+    await writeNotes(vaultPath, existingPaths)
+
+    const result = await proposeNewNote(context, newPath)
+
+    expect(result).toEqual({
+      requiresUserConfirmation: false,
+      confirmationReasons: undefined,
+      warnings: undefined,
+    })
+  })
+
+  it("lists every matching note in path order", async () => {
+    const { vaultPath, context } = await createFixture()
+    await writeNotes(vaultPath, ["Garden.md", "Archive/Garden Plan.md", "Ideas/Seeds.md"])
+
+    const result = await proposeNewNote(context, NEW_NOTE_PATH)
+
+    expect(result.warnings).toEqual([
+      `CREATE ${NEW_NOTE_PATH}: check for duplicates first: Archive/Garden Plan.md, Garden.md`,
+    ])
+  })
+
+  it("leaves out the notes in the templates folder", async () => {
+    const { vaultPath, context } = await createFixture()
+    await mkdir(join(vaultPath, ".obsidian"))
+    await writeFile(
+      join(vaultPath, ".obsidian", "templates.json"),
+      JSON.stringify({ folder: "Templates" }),
+    )
+    await writeNotes(vaultPath, ["Templates/Garden Plan.md", "Archive/Garden Plan.md"])
+
+    const result = await proposeNewNote(context, NEW_NOTE_PATH)
+
+    expect(result.warnings).toEqual([
+      `CREATE ${NEW_NOTE_PATH}: check for duplicates first: Archive/Garden Plan.md`,
+    ])
   })
 })
 
