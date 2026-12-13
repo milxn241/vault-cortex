@@ -588,7 +588,8 @@ the rules hold for every client without depending on the model's discipline.
   1. resolve the paths and read their current versions;
   2. check freshness: an existing note needs the session's recorded version
      or a matching `expected_version` (an optional input the guard adds to
-     versioned tools);
+     versioned tools); with the knowledge tools on, any write also needs the
+     session's recorded version of the rules note to be its current one;
   3. `enforce` refuses a violation, `warn` lets it through and reports it;
      `DELETE_MODE` blocks deletes on its own;
   4. snapshot the current content into history;
@@ -601,10 +602,14 @@ the rules hold for every client without depending on the model's discipline.
   registered name to the `writer` label (`claude`, `chatgpt`, the name in
   lower case, or `static` for `MCP_AUTH_TOKEN`).
 - **Knowledge tools** — `src/vault-mcp/knowledge/` holds the use cases:
-  `find-context.ts` (search, backlinks, memory recall, rules note),
-  `knowledge-plans.ts` (propose pins every target's version and screens for
-  secrets and sensitive topics; apply re-checks the versions, then writes,
-  stamps, verifies and audits each change) and `version-restore.ts`.
+  `find-context.ts` (search, backlinks, memory recall, and the rules note in
+  full when the session has not recorded its current version),
+  `knowledge-plans.ts` (propose pins every target's version, checks the rules
+  read and screens for secrets and sensitive topics; apply re-checks the
+  versions, then writes, stamps, verifies and audits each change),
+  `change-log.ts` (one line per applied plan above the log's newest entry,
+  snapshotted and audited; skipped when the plan edits the log itself) and
+  `version-restore.ts`.
 
 ## Hybrid Search
 

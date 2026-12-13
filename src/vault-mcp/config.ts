@@ -399,6 +399,9 @@ export type SafetyConfig = Readonly<{
   /** When true, applied knowledge plans set `updated`, `updated_by` and the
    *  writer's tag on the notes they change. Set via STAMP_WRITER. */
   stampWriter: boolean
+  /** The vault note an applied knowledge plan adds its one-line record to, or
+   *  null for none. Set via CHANGE_LOG_PATH (`none` turns it off). */
+  changeLogPath: string | null
 }>
 
 export const loadSafetyConfig = (
@@ -444,6 +447,19 @@ export const loadSafetyConfig = (
 
   const stampWriter = envVar.from(env).get("STAMP_WRITER").default("true").asBool()
 
+  const changeLogPathRaw = envVar.from(env).get("CHANGE_LOG_PATH").default("none").asString().trim()
+  const changeLogPath =
+    changeLogPathRaw === "none" ? null : toCanonicalVaultPath(toForwardSlashes(changeLogPathRaw))
+
+  if (
+    changeLogPath !== null &&
+    (!changeLogPath.endsWith(".md") || changeLogPath.split("/").includes(".."))
+  ) {
+    throw new Error(
+      'env-var: "CHANGE_LOG_PATH" must be "none" or a vault-relative path ending in .md',
+    )
+  }
+
   return Object.freeze({
     writeGuardMode,
     deleteMode,
@@ -451,5 +467,6 @@ export const loadSafetyConfig = (
     knowledgeToolsEnabled,
     rulesNotePath,
     stampWriter,
+    changeLogPath,
   })
 }

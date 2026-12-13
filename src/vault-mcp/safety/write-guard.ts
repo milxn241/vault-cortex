@@ -4,6 +4,8 @@
  *    version in the same session, or an `expected_version` that matches;
  *  - conflict check: a note that changed after the session read it is not
  *    overwritten blindly;
+ *  - rules first: with the knowledge tools on, any write needs the current
+ *    version of the vault's rules note read in the same session;
  *  - history: the content before each write is kept, so every write (a
  *    delete included) can be restored;
  *  - VERIFY-AFTER-WRITE: the result is read back and checked;
@@ -160,6 +162,43 @@ export const createWriteGuard = (params: {
       return `stale read: "${state.path}" changed after you read it (you saw ${seen.version}, it is now ${state.version}). Read it again before writing.`
     }
     return null
+  }
+
+  /** The rules note's current version, or null when the knowledge tools are
+   *  off or the vault has no rules note: then there are no rules to read. */
+  const readRulesVersion = async (): Promise<string | null> => {
+    if (!config.knowledgeToolsEnabled) return null
+
+    const rules = resolveGuardedPath("path", config.rulesNotePath)
+
+    if (!rules) return null
+    const state = await readState(rules)
+    return state.version
+  }
+
+  /** True when the session saw exactly this version of the path. */
+  const hasSeenVersion = (params: {
+    identity: ClientIdentity
+    path: string
+    version: string
+  }): boolean => {
+    const seen = ledger.lastSeen({ sessionKey: params.identity.sessionKey, path: params.path })
+    return seen?.version === params.version
+  }
+
+  /** The problem with writing before the session has the vault's current
+   *  rules, or null when it has them (or the vault has none). Agents are told
+   *  to read the rules first; this keeps that from resting on their memory. */
+  const findRulesProblem = async (identity: ClientIdentity): Promise<string | null> => {
+    const rulesVersion = await readRulesVersion()
+
+    if (rulesVersion === null) return null
+    if (hasSeenVersion({ identity, path: config.rulesNotePath, version: rulesVersion })) {
+      return null
+    }
+    const seen = ledger.lastSeen({ sessionKey: identity.sessionKey, path: config.rulesNotePath })
+    const reason = seen ? "changed since this session read it" : "was not read in this session"
+    return `rules: the vault's rules note "${config.rulesNotePath}" ${reason}. Read all of it first (vault_find_context returns it in full), follow it, then write.`
   }
 
   const findDeleteProblem = (): string | null => {
@@ -348,7 +387,12 @@ export const createWriteGuard = (params: {
   }): Promise<CallToolResult> => {
     const { tool, kind, identity, args, paths, invoke } = params
     const before = await Promise.all(paths.map(readState))
-    const problems = findProblems({ kind, identity, states: before, args })
+    // With the guard off, only DELETE_MODE routes a call here; it has no rules check.
+    const rulesProblem = config.writeGuardMode === "off" ? null : await findRulesProblem(identity)
+    const problems = [
+      ...(rulesProblem ? [rulesProblem] : []),
+      ...findProblems({ kind, identity, states: before, args }),
+    ]
     const auditBase = {
       writer: identity.writer,
       clientName: identity.clientName,
@@ -463,5 +507,5 @@ export const createWriteGuard = (params: {
     })
   }
 
-  return { run, recordSeen, findFreshnessProblem }
+  return { run, recordSeen, hasSeenVersion, findFreshnessProblem, findRulesProblem }
 }

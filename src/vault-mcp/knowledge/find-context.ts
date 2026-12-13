@@ -1,5 +1,6 @@
 /** vault_find_context's use case: one call that gathers what an agent needs
- *  before answering or writing about a topic: the rules note, the best
+ *  before answering or writing about a topic: the rules note (in full the
+ *  first time a session sees its current version), the best
  *  matching notes with their versions and backlinks, matching memory entries,
  *  and the folder the topic most likely belongs in. */
 
@@ -27,9 +28,12 @@ type ContextNote = {
 
 type ContextNoteContent = { path: string; version: string; content: string }
 
+/** The rules note; content only when the session has not seen this version. */
+type RulesNote = { path: string; version: string; content?: string }
+
 type FindContextResult = {
   query: string
-  rules_note: { path: string; version: string } | null
+  rules_note: RulesNote | null
   notes: ContextNote[]
   contents?: ContextNoteContent[]
   memory?: MemoryRecallEntry[]
@@ -49,6 +53,20 @@ const MEMORY_ENTRY_LIMIT = 5
 const readVersionOrNull = async (vaultPath: string, path: string): Promise<string | null> => {
   const entry = await readContentWithVersion(resolveSafePath(vaultPath, path))
   return entry?.version ?? null
+}
+
+/** The rules note with its full text the first time a session sees this
+ *  version, so an agent always has the vault's rules before it writes. */
+const readRulesNote = async (params: {
+  vaultPath: string
+  path: string
+  hasSeenVersion: (version: string) => boolean
+}): Promise<RulesNote | null> => {
+  const entry = await readContentWithVersion(resolveSafePath(params.vaultPath, params.path))
+
+  if (!entry) return null
+  if (params.hasSeenVersion(entry.version)) return { path: params.path, version: entry.version }
+  return { path: params.path, version: entry.version, content: entry.content.toString("utf8") }
 }
 
 /** The folder most of the results share, when one folder holds at least two. */
@@ -88,6 +106,9 @@ const findContext = async (
     contentNoteCount: number
     memoryEnabled: boolean
     rulesNotePath: string
+    /** True when the calling session already saw this version of the rules
+     *  note; otherwise its full text is returned. */
+    hasSeenRulesVersion: (version: string) => boolean
   },
   logger: Logger,
 ): Promise<FindContextResult> => {
@@ -129,14 +150,18 @@ const findContext = async (
   )
   const readContents = contents.filter((content) => content !== undefined)
 
-  const rulesVersion = await readVersionOrNull(vaultPath, params.rulesNotePath)
+  const rulesNote = await readRulesNote({
+    vaultPath,
+    path: params.rulesNotePath,
+    hasSeenVersion: params.hasSeenRulesVersion,
+  })
   const memory = params.memoryEnabled ? await recallMemory({ search, query }, logger) : undefined
   const likelyFolder = findLikelyFolder(noteResults)
   const sharedTags = findSharedTags(noteResults)
 
   return {
     query,
-    rules_note: rulesVersion ? { path: params.rulesNotePath, version: rulesVersion } : null,
+    rules_note: rulesNote,
     notes,
     ...(readContents.length > 0 ? { contents: readContents } : {}),
     ...(memory && memory.length > 0 ? { memory } : {}),

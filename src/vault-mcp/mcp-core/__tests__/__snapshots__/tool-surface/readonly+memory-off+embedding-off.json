@@ -10,7 +10,7 @@
     {
       "name": "vault_find_context",
       "title": "Find Context",
-      "description": "Gather everything relevant to a topic in one call, before answering from the vault or changing it: the rules note (AGENTS.md) with its version, the best matching notes with versions, snippets and backlinks, matching memory entries, the folder the topic most likely belongs in, and optionally the full text of the top notes.\n\nExample: vault_find_context({ query: \"moving to Berlin\" })\nExample: vault_find_context({ query: \"project Atlas decisions\", include_content: 2 })\n\nWhen to use: First step of any knowledge task — before deciding whether to CREATE, UPDATE or APPEND, and before answering a question from the vault. Notes returned with include_content count as read, so they can be changed right after.\n\nReturns: JSON with query, rules_note ({ path, version } or null), notes (path, title, folder, type, tags, snippet, modified, version, backlinks), and when present contents (path, version, content), memory, likely_folder and shared_tags.\n\nErrors:\n- \"search index error\" style messages — retry; the index may still be building",
+      "description": "Gather everything relevant to a topic in one call, before answering from the vault or changing it: the vault's rules note (AGENTS.md), the best matching notes with versions, snippets and backlinks, matching memory entries, the folder the topic most likely belongs in, and optionally the full text of the top notes.\n\nExample: vault_find_context({ query: \"moving to Berlin\" })\nExample: vault_find_context({ query: \"project Atlas decisions\", include_content: 2 })\n\nWhen to use: First step of any knowledge task — before deciding whether to CREATE, UPDATE or APPEND, and before answering a question from the vault. Notes returned with include_content count as read, so they can be changed right after.\n\nBehavior: The first call in a conversation, and the first after the rules note changes, returns the rules note's full text in rules_note.content. Read all of it and follow it in every write: until it has been read, the server flags or refuses writes.\n\nReturns: JSON with query, rules_note ({ path, version, content when not yet read } or null), notes (path, title, folder, type, tags, snippet, modified, version, backlinks), and when present contents (path, version, content), memory, likely_folder and shared_tags.\n\nErrors:\n- \"search index error\" style messages — retry; the index may still be building",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1032,7 +1032,7 @@
           "summary": {
             "type": "string",
             "minLength": 1,
-            "description": "One line describing the whole update"
+            "description": "One line describing the whole update; the change log records it"
           },
           "changes": {
             "minItems": 1,

@@ -254,3 +254,99 @@ describe("guard off", () => {
     expect(safety.store.listSnapshots(NOTE_PATH, 5)).toEqual([])
   })
 })
+
+describe("rules note", () => {
+  const RULES_PATH = "System/Rules.md"
+  const RULES_ENV = { KNOWLEDGE_RULES_PATH: RULES_PATH }
+
+  const createVaultWithRules = async (): Promise<{
+    vaultPath: string
+    notePath: string
+    rulesPath: string
+  }> => {
+    const { vaultPath, notePath } = await createVault()
+    await mkdir(join(vaultPath, "System"), { recursive: true })
+    const rulesPath = join(vaultPath, RULES_PATH)
+    await writeFile(rulesPath, "# Rules\n\nnewest entries go on top\n")
+    return { vaultPath, notePath, rulesPath }
+  }
+
+  const readRulesThroughGuard = async (safety: SafetyServices): Promise<void> => {
+    await safety.guard.run({
+      tool: TOOL_NAMES.VAULT_READ_NOTE,
+      args: { path: RULES_PATH },
+      identity: CLAUDE,
+      invoke: async () => okResult("rules text"),
+    })
+  }
+
+  it("refuses a write in enforce mode until the session has read the rules note", async () => {
+    const { vaultPath, notePath } = await createVaultWithRules()
+    const safety = createSafety(vaultPath, { WRITE_GUARD_MODE: "enforce", ...RULES_ENV })
+    await readThroughGuard(safety, CLAUDE)
+
+    const { result, invoke } = await appendThroughGuard({ safety, identity: CLAUDE, notePath })
+
+    expect(result.isError).toBe(true)
+    expect(resultText(result)).toBe(
+      `blocked by the vault safety guard:\n- rules: the vault's rules note "${RULES_PATH}" was not read in this session. Read all of it first (vault_find_context returns it in full), follow it, then write.`,
+    )
+    expect(invoke).not.toHaveBeenCalled()
+    expect(await readFile(notePath, "utf8")).toBe(ORIGINAL_TEXT)
+  })
+
+  it("lets the write through once the session has read the rules note", async () => {
+    const { vaultPath, notePath } = await createVaultWithRules()
+    const safety = createSafety(vaultPath, { WRITE_GUARD_MODE: "enforce", ...RULES_ENV })
+    await readRulesThroughGuard(safety)
+    await readThroughGuard(safety, CLAUDE)
+
+    const { result } = await appendThroughGuard({ safety, identity: CLAUDE, notePath })
+
+    expect(result.isError).toBeUndefined()
+    expect(await readFile(notePath, "utf8")).toBe(`${ORIGINAL_TEXT}added line\n`)
+  })
+
+  it("asks for a fresh read after the rules note changed", async () => {
+    const { vaultPath, notePath, rulesPath } = await createVaultWithRules()
+    const safety = createSafety(vaultPath, { WRITE_GUARD_MODE: "enforce", ...RULES_ENV })
+    await readRulesThroughGuard(safety)
+    await readThroughGuard(safety, CLAUDE)
+    await writeFile(rulesPath, "# Rules\n\nnewest entries go on top\nnew rule\n")
+
+    const { result, invoke } = await appendThroughGuard({ safety, identity: CLAUDE, notePath })
+
+    expect(resultText(result)).toBe(
+      `blocked by the vault safety guard:\n- rules: the vault's rules note "${RULES_PATH}" changed since this session read it. Read all of it first (vault_find_context returns it in full), follow it, then write.`,
+    )
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it("only warns in warn mode, and audits the warning", async () => {
+    const { vaultPath, notePath } = await createVaultWithRules()
+    const safety = createSafety(vaultPath, { WRITE_GUARD_MODE: "warn", ...RULES_ENV })
+    await readThroughGuard(safety, CLAUDE)
+
+    const { result, invoke } = await appendThroughGuard({ safety, identity: CLAUDE, notePath })
+
+    const warning = `rules: the vault's rules note "${RULES_PATH}" was not read in this session. Read all of it first (vault_find_context returns it in full), follow it, then write.`
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(resultText(result)).toContain(`[vault-cortex] warning: ${warning}`)
+    expect(safety.store.listAudit(1).map((entry) => entry.warnings)).toEqual([[warning]])
+  })
+
+  it("asks for nothing when the knowledge tools are off", async () => {
+    const { vaultPath, notePath } = await createVaultWithRules()
+    const safety = createSafety(vaultPath, {
+      WRITE_GUARD_MODE: "enforce",
+      KNOWLEDGE_TOOLS_ENABLED: "false",
+      ...RULES_ENV,
+    })
+    await readThroughGuard(safety, CLAUDE)
+
+    const { result } = await appendThroughGuard({ safety, identity: CLAUDE, notePath })
+
+    expect(result.isError).toBeUndefined()
+    expect(await readFile(notePath, "utf8")).toBe(`${ORIGINAL_TEXT}added line\n`)
+  })
+})

@@ -25,6 +25,7 @@ import { readContentWithVersion } from "../safety/content-version.js"
 import { findSecrets, findSensitiveTopics } from "../safety/secret-scan.js"
 import type { ClientIdentity } from "../safety/client-identity.js"
 import type { SafetyServices } from "../safety/safety-services.js"
+import { changeLog, formatChangeLogLine } from "./change-log.js"
 import { describeError, describeErrorForLog } from "../../utils/describe-error.js"
 import { isErrnoException } from "../../utils/is-errno-exception.js"
 
@@ -80,6 +81,10 @@ type ApplyResult = {
   plan_id: string
   status: "applied" | "failed"
   report: ApplyReportItem[]
+  /** The line the server added to the change log, when it keeps one. */
+  change_log?: { path: string; line: string }
+  /** Why no change log line was added, when one was expected. */
+  change_log_problem?: string
 }
 
 // A plan describes the vault at proposal time; an hour leaves room for the
@@ -310,7 +315,8 @@ const propose = async (
     )
   }
 
-  const allText = params.changes.flatMap(textsOf).join("\n")
+  // The summary becomes the change log line, so it is scanned like the changes.
+  const allText = [params.summary, ...params.changes.flatMap(textsOf)].join("\n")
   const secrets = findSecrets(allText)
 
   if (secrets.length > 0) {
@@ -318,6 +324,13 @@ const propose = async (
       `the plan contains what looks like a secret (${secrets.join(", ")}); passwords, keys and tokens never go into the vault`,
     )
   }
+
+  const { writeGuardMode } = context.safety.config
+  const rulesProblem =
+    writeGuardMode === "off" ? null : await context.safety.guard.findRulesProblem(params.identity)
+  const rulesBlock = rulesProblem !== null && writeGuardMode === "enforce"
+
+  if (rulesBlock) errors.push(rulesProblem)
   if (errors.length > 0) {
     throw new Error(`plan rejected:\n- ${errors.join("\n- ")}`)
   }
@@ -364,12 +377,14 @@ const propose = async (
   })
 
   const preview = [`Plan: ${params.summary}`, ...changes.map(describeChangePreview)].join("\n")
+  // In warn mode the rules problem is reported, but it is no reason to ask the user.
+  const resultWarnings = rulesProblem ? [rulesProblem, ...warnings] : warnings
   return {
     plan_id: planId,
     expires_at: expiresAt,
     requires_user_confirmation: confirmationReasons.length > 0,
     ...(confirmationReasons.length > 0 ? { confirmation_reasons: confirmationReasons } : {}),
-    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(resultWarnings.length > 0 ? { warnings: resultWarnings } : {}),
     preview,
   }
 }
@@ -642,7 +657,58 @@ const apply = async (
 
   store.setPlanStatus(params.planId, "applied")
   logger.info("knowledge_plan_applied", { planId: params.planId, changeCount: report.length })
-  return { plan_id: params.planId, status: "applied", report }
+
+  const changeLogOutcome = await recordInChangeLog(
+    context,
+    { plan, report, identity: params.identity, planId: params.planId },
+    logger,
+  )
+  return { plan_id: params.planId, status: "applied", report, ...changeLogOutcome }
+}
+
+/** Adds the applied plan's line to the change log. A plan that edits the log
+ *  itself already records itself there, and a failed log write never undoes
+ *  the plan: the result says what went wrong instead. */
+const recordInChangeLog = async (
+  context: PlanContext,
+  params: {
+    plan: PlanBody
+    report: readonly ApplyReportItem[]
+    identity: ClientIdentity
+    planId: string
+  },
+  logger: Logger,
+): Promise<Pick<ApplyResult, "change_log" | "change_log_problem">> => {
+  const { changeLogPath } = context.safety.config
+  const appliedItems = params.report.filter((item) => item.outcome === "applied")
+  const appliedPaths = appliedItems.map((item) => item.path).filter((path) => path !== undefined)
+  const editsChangeLog = changeLogPath !== null && appliedPaths.includes(changeLogPath)
+
+  if (changeLogPath === null || appliedPaths.length === 0 || editsChangeLog) return {}
+
+  const line = formatChangeLogLine({
+    date: today(),
+    writer: params.identity.writer,
+    actions: appliedItems.map((item) => item.action),
+    paths: appliedPaths,
+    summary: params.plan.summary,
+  })
+
+  try {
+    const record = await changeLog.recordPlan(
+      { vaultPath: context.vaultPath, safety: context.safety, changeLogPath },
+      { line, identity: params.identity, planId: params.planId },
+      logger,
+    )
+
+    if (!record) {
+      return { change_log_problem: `the change log note "${changeLogPath}" does not exist` }
+    }
+    return { change_log: { path: record.path, line: record.line } }
+  } catch (error) {
+    logger.warn("change_log_write_failed", { planId: params.planId, ...describeErrorForLog(error) })
+    return { change_log_problem: `the change log line could not be added: ${describeError(error)}` }
+  }
 }
 
 export const knowledgePlans = { propose, apply }

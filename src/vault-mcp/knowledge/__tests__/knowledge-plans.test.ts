@@ -296,3 +296,160 @@ describe("knowledge plans", () => {
     )
   })
 })
+
+describe("change log", () => {
+  const LOG_PATH = "Log.md"
+  const OLDER_ENTRY = "- 2026-12-01 · chatgpt · APPEND · [[Goals]] · older entry"
+  const LOG_TEXT = `---\ntype: log\n---\n# Log\n\n## Entries\n\n${OLDER_ENTRY}\n`
+  const decisionLine = `- ${today} · claude · APPEND · [[Decisions]] · record a decision`
+
+  const proposeAndApply = async (
+    context: Fixture["context"],
+    changes: ChangeRequest[] = [appendDecision],
+  ): Promise<Awaited<ReturnType<typeof knowledgePlans.apply>>> => {
+    const proposal = await knowledgePlans.propose(
+      context,
+      { summary: "record a decision", changes, identity: CLAUDE },
+      logger,
+    )
+    return knowledgePlans.apply(
+      context,
+      { planId: proposal.plan_id, userConfirmed: false, identity: CLAUDE },
+      logger,
+    )
+  }
+
+  it("adds the plan's line above the newest entry and keeps the log restorable", async () => {
+    const { vaultPath, safety, context } = await createFixture({ CHANGE_LOG_PATH: LOG_PATH })
+    await writeFile(join(vaultPath, LOG_PATH), LOG_TEXT)
+
+    const applied = await proposeAndApply(context)
+
+    expect(applied.change_log).toEqual({ path: LOG_PATH, line: decisionLine })
+    expect(await readFile(join(vaultPath, LOG_PATH), "utf8")).toBe(
+      `---\ntype: log\n---\n# Log\n\n## Entries\n\n${decisionLine}\n${OLDER_ENTRY}\n`,
+    )
+    expect(safety.store.listSnapshots(LOG_PATH, 5).map((entry) => entry.tool)).toEqual([
+      "vault_update_knowledge_apply",
+    ])
+    expect(safety.store.listAudit(1).map((entry) => [entry.paths, entry.detail])).toEqual([
+      [[LOG_PATH], `plan ${applied.plan_id}: change log line`],
+    ])
+  })
+
+  it("appends the first line to a log that has no entry yet", async () => {
+    const { vaultPath, context } = await createFixture({ CHANGE_LOG_PATH: LOG_PATH })
+    await writeFile(join(vaultPath, LOG_PATH), "# Log\n")
+
+    await proposeAndApply(context)
+
+    expect(await readFile(join(vaultPath, LOG_PATH), "utf8")).toBe(`# Log\n${decisionLine}\n`)
+  })
+
+  it("adds no line of its own when the plan edits the log itself", async () => {
+    const { vaultPath, context } = await createFixture({ CHANGE_LOG_PATH: LOG_PATH })
+    await writeFile(join(vaultPath, LOG_PATH), LOG_TEXT)
+    const ownLine = `- ${today} · claude · APPEND · [[Decisions]] · written by the agent`
+
+    const applied = await proposeAndApply(context, [
+      appendDecision,
+      { action: "APPEND", path: LOG_PATH, content: ownLine, reason: "log the decision" },
+    ])
+
+    expect(applied.status).toBe("applied")
+    expect(applied.change_log).toBeUndefined()
+    const logText = await readFile(join(vaultPath, LOG_PATH), "utf8")
+    expect(logText.split("\n").filter((line) => line.startsWith(`- ${today}`))).toEqual([ownLine])
+  })
+
+  it("reports a missing log note without undoing the plan", async () => {
+    const { vaultPath, context } = await createFixture({ CHANGE_LOG_PATH: LOG_PATH })
+
+    const applied = await proposeAndApply(context)
+
+    expect(applied.status).toBe("applied")
+    expect(applied.change_log_problem).toBe(`the change log note "${LOG_PATH}" does not exist`)
+    expect(await readFile(join(vaultPath, DECISIONS_PATH), "utf8")).toContain("- second decision")
+  })
+
+  it("keeps no log when CHANGE_LOG_PATH is none", async () => {
+    const { vaultPath, context } = await createFixture()
+    await writeFile(join(vaultPath, LOG_PATH), LOG_TEXT)
+
+    const applied = await proposeAndApply(context)
+
+    expect(applied.change_log).toBeUndefined()
+    expect(applied.change_log_problem).toBeUndefined()
+    expect(await readFile(join(vaultPath, LOG_PATH), "utf8")).toBe(LOG_TEXT)
+  })
+})
+
+describe("rules note in plans", () => {
+  const RULES_PATH = "Rules.md"
+  const rulesWarning = `rules: the vault's rules note "${RULES_PATH}" was not read in this session. Read all of it first (vault_find_context returns it in full), follow it, then write.`
+
+  it("rejects a plan in enforce mode until the session has read the rules note", async () => {
+    const { vaultPath, context } = await createFixture({ KNOWLEDGE_RULES_PATH: RULES_PATH })
+    await writeFile(join(vaultPath, RULES_PATH), "# Rules\n")
+
+    await expect(
+      knowledgePlans.propose(
+        context,
+        { summary: "record a decision", changes: [appendDecision], identity: CLAUDE },
+        logger,
+      ),
+    ).rejects.toThrow(new Error(`plan rejected:\n- ${rulesWarning}`))
+  })
+
+  it("accepts the plan once the session saw the rules note's current version", async () => {
+    const { vaultPath, safety, context } = await createFixture({ KNOWLEDGE_RULES_PATH: RULES_PATH })
+    await writeFile(join(vaultPath, RULES_PATH), "# Rules\n")
+    await safety.guard.run({
+      tool: "vault_read_note",
+      args: { path: RULES_PATH },
+      identity: CLAUDE,
+      invoke: async () => ({ content: [{ type: "text", text: "# Rules" }] }),
+    })
+
+    const proposal = await knowledgePlans.propose(
+      context,
+      { summary: "record a decision", changes: [appendDecision], identity: CLAUDE },
+      logger,
+    )
+
+    expect(proposal.warnings).toBeUndefined()
+  })
+
+  it("only warns in warn mode, without asking the user for a yes", async () => {
+    const { vaultPath, context } = await createFixture({
+      WRITE_GUARD_MODE: "warn",
+      KNOWLEDGE_RULES_PATH: RULES_PATH,
+    })
+    await writeFile(join(vaultPath, RULES_PATH), "# Rules\n")
+
+    const proposal = await knowledgePlans.propose(
+      context,
+      { summary: "record a decision", changes: [appendDecision], identity: CLAUDE },
+      logger,
+    )
+
+    expect(proposal.warnings).toEqual([rulesWarning])
+    expect(proposal.requires_user_confirmation).toBe(false)
+  })
+
+  it("rejects a summary that carries a secret", async () => {
+    const { context } = await createFixture()
+
+    await expect(
+      knowledgePlans.propose(
+        context,
+        {
+          summary: "saved key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+          changes: [appendDecision],
+          identity: CLAUDE,
+        },
+        logger,
+      ),
+    ).rejects.toThrow("the plan contains what looks like a secret")
+  })
+})
