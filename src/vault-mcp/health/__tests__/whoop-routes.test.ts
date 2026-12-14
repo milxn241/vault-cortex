@@ -8,11 +8,14 @@ import express from "express"
 import { createClientIpResolver } from "../../../auth.js"
 import { createHealthStore } from "../health-store.js"
 import { consentSchema } from "../health-state.js"
+import type { JournalImportResult } from "../journal-import.js"
 import { createWhoopRoutes } from "../whoop-routes.js"
 import {
   renderConnectedPage,
   renderConnectFailedPage,
   renderConnectPage,
+  renderImportedPage,
+  renderImportPage,
   renderPrivacyPage,
 } from "../whoop-pages.js"
 import { createWhoopTokenStore } from "../whoop-token-store.js"
@@ -29,7 +32,19 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const setUpRoutes = async () => {
+const IMPORTED: Extract<JournalImportResult, { status: "imported" }> = {
+  status: "imported",
+  days: 184,
+  changedDays: 12,
+  firstDate: "2025-06-01",
+  lastDate: "2026-12-12",
+  skippedRows: 0,
+  updatesNotes: true,
+}
+
+const setUpRoutes = async (
+  options: { importUpload?: (upload: Buffer) => Promise<JournalImportResult> } = {},
+) => {
   const whoop = await startFakeWhoopServer()
   onTestFinished(() => whoop.close())
   const dir = await mkdtemp(join(tmpdir(), "whoop-routes-"))
@@ -52,6 +67,11 @@ const setUpRoutes = async () => {
   const store = createHealthStore({ dbPath: ":memory:", key })
   onTestFinished(() => store.close())
   const sync = { run: vi.fn(async () => {}) }
+  const journalImport = {
+    importUpload: vi.fn(
+      options.importUpload ?? (async (): Promise<JournalImportResult> => IMPORTED),
+    ),
+  }
 
   const app = express()
   app.use(
@@ -62,6 +82,7 @@ const setUpRoutes = async () => {
       tokens,
       store,
       sync,
+      journalImport,
       resolveClientIp: createClientIpResolver({
         trustForwardedHops: 0,
         trustCdnClientIpHeader: false,
@@ -97,8 +118,31 @@ const setUpRoutes = async () => {
     return fetch(`${baseUrl}/whoop/callback?${new URLSearchParams(query)}`, { redirect: "manual" })
   }
 
-  return { baseUrl, whoop, tokens, store, sync, lines, submitConnect, startSignIn, callBack }
+  /** Posts the import form; `upload` leaves the file field out when absent. */
+  const submitImport = (fields: { token: string; upload?: Buffer }): Promise<Response> => {
+    const form = new FormData()
+    form.set("token", fields.token)
+
+    if (fields.upload) form.set("export", new Blob([new Uint8Array(fields.upload)]), "export.zip")
+    return fetch(`${baseUrl}/whoop/import`, { method: "POST", body: form })
+  }
+
+  return {
+    baseUrl,
+    whoop,
+    tokens,
+    store,
+    sync,
+    journalImport,
+    lines,
+    submitConnect,
+    startSignIn,
+    callBack,
+    submitImport,
+  }
 }
+
+const EXPORT_BYTES = Buffer.from("PK\u0003\u0004 ein Whoop-Export", "utf8")
 
 describe("GET /whoop/connect", () => {
   it("serves the connect form uncached", async () => {
@@ -288,6 +332,171 @@ describe("GET /whoop/callback", () => {
     expect(
       routes.lines.filter((line) => line.level === "error").map((line) => line.message),
     ).toEqual(["whoop_code_exchange_failed"])
+  })
+})
+
+describe("GET /whoop/import", () => {
+  it("serves the import form uncached", async () => {
+    const routes = await setUpRoutes()
+
+    const response = await fetch(`${routes.baseUrl}/whoop/import`)
+
+    expect([response.status, response.headers.get("cache-control")]).toEqual([200, "no-store"])
+    expect(await response.text()).toBe(renderImportPage())
+  })
+})
+
+describe("POST /whoop/import", () => {
+  it("imports the uploaded file and shows what it took", async () => {
+    const routes = await setUpRoutes()
+
+    const response = await routes.submitImport({ token: AUTH_TOKEN, upload: EXPORT_BYTES })
+
+    expect([response.status, response.headers.get("cache-control")]).toEqual([200, "no-store"])
+    expect(await response.text()).toBe(renderImportedPage(IMPORTED))
+    expect(routes.journalImport.importUpload).toHaveBeenCalledTimes(1)
+    expect(routes.journalImport.importUpload).toHaveBeenCalledWith(EXPORT_BYTES, expect.anything())
+  })
+
+  it("shows the form again for a wrong token and imports nothing", async () => {
+    const routes = await setUpRoutes()
+
+    const response = await routes.submitImport({ token: "wrong-token", upload: EXPORT_BYTES })
+
+    expect(response.status).toBe(401)
+    expect(await response.text()).toBe(
+      renderImportPage({ error: "Der Server-Token stimmt nicht. Versuche es erneut." }),
+    )
+    expect(routes.journalImport.importUpload).not.toHaveBeenCalled()
+    expect(routes.lines.map((line) => line.message)).toEqual(["whoop_import_bad_token"])
+  })
+
+  it("answers a form body it cannot parse with the form and imports nothing", async () => {
+    const routes = await setUpRoutes()
+
+    const response = await fetch(`${routes.baseUrl}/whoop/import`, {
+      method: "POST",
+      headers: { "content-type": "multipart/form-data; boundary=form-boundary" },
+      body: "token=without-the-boundary",
+    })
+
+    expect(response.status).toBe(400)
+    expect(await response.text()).toBe(
+      renderImportPage({
+        error:
+          "Der Server konnte das Formular nicht lesen. Lade die Seite neu und versuche es erneut.",
+      }),
+    )
+    expect(routes.journalImport.importUpload).not.toHaveBeenCalled()
+    expect(routes.lines).toEqual([
+      {
+        level: "warn",
+        message: "whoop_import_unreadable_form",
+        data: { error: "[TypeError]: Failed to parse body as FormData." },
+      },
+    ])
+  })
+
+  it("asks for the file when the form holds none", async () => {
+    const routes = await setUpRoutes()
+
+    const response = await routes.submitImport({ token: AUTH_TOKEN })
+
+    expect(response.status).toBe(400)
+    expect(await response.text()).toBe(renderImportPage({ error: "Wähle die Export-Datei aus." }))
+    expect(routes.journalImport.importUpload).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      label: "an upload before the owner's permission",
+      status: "no_consent",
+      httpStatus: 403,
+      error:
+        "Der Server darf noch keine Whoop-Daten speichern. Verbinde zuerst Whoop unter /whoop/connect und erlaube dort die Speicherung.",
+    },
+    {
+      label: "a file it cannot unpack",
+      status: "unreadable_file",
+      httpStatus: 400,
+      error:
+        "Die Datei ließ sich nicht entpacken. Lade die ZIP-Datei aus der Whoop-Mail unverändert hoch.",
+    },
+    {
+      label: "a file without the journal",
+      status: "no_journal",
+      httpStatus: 400,
+      error: "In der Datei steht kein Whoop-Logbuch. Lade den vollständigen Whoop-Export hoch.",
+    },
+    {
+      label: "a journal without answers it keeps",
+      status: "no_answers",
+      httpStatus: 400,
+      error: "Das Logbuch in der Datei enthält keine Antworten, die der Server übernimmt.",
+    },
+  ] as const)("explains the refusal of $label", async ({ status, httpStatus, error }) => {
+    const routes = await setUpRoutes({ importUpload: async () => ({ status }) })
+
+    const response = await routes.submitImport({ token: AUTH_TOKEN, upload: EXPORT_BYTES })
+
+    expect(response.status).toBe(httpStatus)
+    expect(await response.text()).toBe(renderImportPage({ error }))
+  })
+
+  it("shows a server error when the import fails, and logs why", async () => {
+    const routes = await setUpRoutes({
+      importUpload: async () => {
+        throw new Error("database is locked")
+      },
+    })
+
+    const response = await routes.submitImport({ token: AUTH_TOKEN, upload: EXPORT_BYTES })
+
+    expect(response.status).toBe(500)
+    expect(await response.text()).toBe(
+      renderImportPage({
+        error: "Der Server konnte das Logbuch nicht speichern. Die Server-Logs nennen den Grund.",
+      }),
+    )
+    expect(routes.lines.filter((line) => line.level === "error")).toEqual([
+      {
+        level: "error",
+        message: "whoop_import_failed",
+        data: { error: "[Error]: database is locked" },
+      },
+    ])
+  })
+
+  it("refuses an upload over 10 MB with the form and imports nothing", async () => {
+    const routes = await setUpRoutes()
+
+    const response = await routes.submitImport({
+      token: AUTH_TOKEN,
+      upload: Buffer.alloc(10 * 1024 * 1024 + 1),
+    })
+
+    expect(response.status).toBe(413)
+    expect(await response.text()).toBe(
+      renderImportPage({
+        error: "Die Datei ist größer als 10 MB. Lade nur die ZIP-Datei aus der Whoop-Mail hoch.",
+      }),
+    )
+    expect(routes.journalImport.importUpload).not.toHaveBeenCalled()
+  })
+
+  it("limits tries to five a minute", async () => {
+    const routes = await setUpRoutes()
+
+    const statuses: number[] = []
+    for (const attempt of [1, 2, 3, 4, 5, 6]) {
+      const response = await routes.submitImport({
+        token: `wrong-${attempt}`,
+        upload: EXPORT_BYTES,
+      })
+      statuses.push(response.status)
+    }
+
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
   })
 })
 

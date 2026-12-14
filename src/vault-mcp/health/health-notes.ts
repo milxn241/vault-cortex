@@ -6,6 +6,9 @@
  *    value the day lacks, so a merge removes a value that is gone.
  *  - The note's name ends in ` Whoop`, so its date never shares a name with
  *    the daily note and `[[2026-12-13]]` keeps opening the daily note.
+ *  - The section lists the journal questions answered yes and counts the
+ *    ones answered no, so a vault search for a question finds the days it
+ *    was answered yes.
  *  - An alert reads as one sentence of deviations from the owner's own
  *    baseline. Alerts about body signals end with the advice to see a doctor
  *    when the values persist. */
@@ -16,6 +19,7 @@ import { splitIntoLines } from "../obsidian-markdown/lines.js"
 import { roundOrNull } from "./health-analysis.js"
 import type { BodySignal, HealthAlert } from "./health-analysis.js"
 import type { HealthDay, RecoveryMetrics, SleepMetrics, WorkoutSummary } from "./health-days.js"
+import type { JournalAnswers } from "./whoop-journal.js"
 
 const DAY_NOTE_TYPE = "whoop-tag"
 
@@ -237,9 +241,44 @@ export const toWhoopSection = (contentLines: readonly string[]): string[] => {
   return [`## ${WHOOP_SECTION_HEADING}`, "", ...contentLines, "", WHOOP_SECTION_END]
 }
 
+const GERMAN_COLLATOR = new Intl.Collator("de-DE")
+
+/** A day's journal questions by answer, each list in German alphabetical
+ *  order. */
+export const splitJournalAnswers = (
+  journalAnswers: JournalAnswers,
+): { yes: string[]; no: string[] } => {
+  const answers = Object.entries(journalAnswers)
+  const questionsAnswered = (answer: boolean): string[] => {
+    return answers
+      .filter(([, answeredYes]) => answeredYes === answer)
+      .map(([question]) => question)
+      .toSorted(GERMAN_COLLATOR.compare)
+  }
+  return { yes: questionsAnswered(true), no: questionsAnswered(false) }
+}
+
+/** The journal's lines: the count of yes and no answers, then the questions
+ *  answered yes. None for a day without answers. */
+const renderJournalLines = (journalAnswers: JournalAnswers | null): string[] => {
+  const { yes, no } = splitJournalAnswers(journalAnswers ?? {})
+
+  if (yes.length === 0 && no.length === 0) return []
+
+  const countLine = `- Logbuch: ${yes.length} × Ja · ${no.length} × Nein`
+  const yesLine = yes.length > 0 ? [`- Logbuch mit Ja: ${yes.join(" · ")}`] : []
+  return [countLine, ...yesLine]
+}
+
 /** The `## Whoop` section of a day note, as lines. `dailyNoteTarget` is the
- *  daily note's vault path without `.md`, or null when none can be named. */
-export const renderDaySection = (day: HealthDay, dailyNoteTarget: string | null): string[] => {
+ *  daily note's vault path without `.md`, or null when none can be named;
+ *  `journalAnswers` are the day's journal answers, or null when it has none. */
+export const renderDaySection = (params: {
+  day: HealthDay
+  dailyNoteTarget: string | null
+  journalAnswers: JournalAnswers | null
+}): string[] => {
+  const { day, dailyNoteTarget } = params
   const { strain } = day
   const strainLine = strain
     ? `- ${joinParts([
@@ -256,6 +295,7 @@ export const renderDaySection = (day: HealthDay, dailyNoteTarget: string | null)
     napLine,
     strainLine,
     ...day.workouts.map(renderWorkoutLine),
+    ...renderJournalLines(params.journalAnswers),
   ].filter((line) => line !== null)
   const dailyNoteLine = dailyNoteTarget
     ? ["", `Tagesnotiz: [[${dailyNoteTarget}|${day.date}]]`]

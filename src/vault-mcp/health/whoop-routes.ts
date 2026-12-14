@@ -1,9 +1,11 @@
-/** The WHOOP sign-in routes, open without the MCP bearer token like the OAuth
+/** The WHOOP routes, open without the MCP bearer token like the OAuth
  *  routes:
  *  - `GET /whoop/connect` shows the form; `POST` checks the server token and
  *    the owner's permission, then sends the browser to WHOOP's sign-in;
  *  - `GET /whoop/callback` takes WHOOP's answer, stores the permission and
  *    the tokens, and starts the first sync in the background;
+ *  - `GET /whoop/import` shows the journal upload form; `POST` checks the
+ *    server token, then imports the journal from the uploaded export;
  *  - `GET /privacy` shows the privacy page WHOOP's app registration names. */
 
 import { randomBytes } from "node:crypto"
@@ -12,17 +14,22 @@ import type { NextFunction, Request, Response } from "express"
 import { ipKeyGenerator, rateLimit } from "express-rate-limit"
 import { DateTime, Duration } from "luxon"
 import { matchesPastedServerToken, type ClientIpResolver } from "../../auth.js"
+import { BODY_TOO_LARGE_ERROR_TYPE } from "../../http-error-middleware.js"
 import type { Logger } from "../../logger.js"
+import { isHttpClientError } from "../../utils/is-http-client-error.js"
 import { describeError } from "../../utils/describe-error.js"
 import { toIsoTime } from "../../utils/iso-time.js"
 import type { Consent } from "./health-state.js"
 import type { HealthStore } from "./health-store.js"
+import type { JournalImport, JournalImportResult } from "./journal-import.js"
 import { whoopOAuth, WhoopGrantRejectedError } from "./whoop-oauth.js"
 import type { TokenGrant, WhoopApp } from "./whoop-oauth.js"
 import {
   renderConnectedPage,
   renderConnectFailedPage,
   renderConnectPage,
+  renderImportedPage,
+  renderImportPage,
   renderPrivacyPage,
   WHOOP_CONSENT_TEXT,
 } from "./whoop-pages.js"
@@ -40,13 +47,75 @@ const MAX_OPEN_SIGN_INS = 10
 // server opened (RFC 6749 §10.12).
 const STATE_BYTES = 32
 
-// 5 tries per minute per client IP, as on the OAuth consent form: enough for
-// typing mistakes, far too few to guess the server token.
-const CONNECT_ATTEMPTS_PER_MINUTE = 5
+// 5 tries per minute per client IP and form, as on the OAuth consent form:
+// enough for typing mistakes, far too few to guess the server token.
+const TOKEN_ATTEMPTS_PER_MINUTE = 5
+
+// A year and a half of daily journal answers takes under a megabyte in the
+// export; ten megabytes leave room for many years and stop a far larger
+// body before it is read.
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 type OpenSignIn = { expiresAt: DateTime; consentGivenAt: string }
 
 type CodeExchange = { status: "granted"; grant: TokenGrant } | { status: "failed"; reason: string }
+
+/** The import form's fields, null for a field the request lacks, or the
+ *  error of a multipart body that does not parse. */
+type UploadFormRead =
+  | Readonly<{ status: "read"; token: string | null; upload: Buffer | null }>
+  | Readonly<{ status: "unreadable"; error: unknown }>
+
+/** What the import page says for each refused import, with its status. */
+const IMPORT_REFUSALS: Readonly<
+  Record<Exclude<JournalImportResult["status"], "imported">, { status: number; error: string }>
+> = {
+  no_consent: {
+    status: 403,
+    error:
+      "Der Server darf noch keine Whoop-Daten speichern. Verbinde zuerst Whoop unter /whoop/connect und erlaube dort die Speicherung.",
+  },
+  unreadable_file: {
+    status: 400,
+    error:
+      "Die Datei ließ sich nicht entpacken. Lade die ZIP-Datei aus der Whoop-Mail unverändert hoch.",
+  },
+  no_journal: {
+    status: 400,
+    error: "In der Datei steht kein Whoop-Logbuch. Lade den vollständigen Whoop-Export hoch.",
+  },
+  no_answers: {
+    status: 400,
+    error: "Das Logbuch in der Datei enthält keine Antworten, die der Server übernimmt.",
+  },
+}
+
+/** The fields of a multipart form body, parsed by the platform's own
+ *  `Response.formData`. A request without a multipart body has no fields. */
+const readUploadForm = async (
+  body: unknown,
+  contentType: string | undefined,
+): Promise<UploadFormRead> => {
+  if (!Buffer.isBuffer(body) || !contentType) return { status: "read", token: null, upload: null }
+
+  try {
+    const formData = await new Response(new Uint8Array(body), {
+      headers: { "content-type": contentType },
+    }).formData()
+    const token = formData.get("token")
+    const file = formData.get("export")
+    const upload = file instanceof File ? Buffer.from(await file.arrayBuffer()) : null
+    return {
+      status: "read",
+      token: typeof token === "string" ? token : null,
+      upload: upload && upload.length > 0 ? upload : null,
+    }
+  } catch (error) {
+    // Only a hand-made request sends a multipart body that does not parse.
+    // Returned, not logged: the route logs it with the request's context.
+    return { status: "unreadable", error }
+  }
+}
 
 export const createWhoopRoutes = (params: {
   authToken: string
@@ -55,6 +124,7 @@ export const createWhoopRoutes = (params: {
   tokens: Pick<WhoopTokenStore, "saveGrant">
   store: Pick<HealthStore, "writeState">
   sync: Pick<WhoopSync, "run">
+  journalImport: Pick<JournalImport, "importUpload">
   resolveClientIp: ClientIpResolver
   logger: Logger
 }): Router => {
@@ -120,20 +190,30 @@ export const createWhoopRoutes = (params: {
     sendPage(res, 200, renderConnectPage())
   })
 
-  // Token guesses are limited before the form parser, so a refused try needs
-  // no parsing.
-  const connectLimiter = rateLimit({
-    windowMs: Duration.fromObject({ minutes: 1 }).toMillis(),
-    limit: CONNECT_ATTEMPTS_PER_MINUTE,
-    standardHeaders: true,
-    legacyHeaders: false,
-    // ipKeyGenerator keys an IPv6 address by its /56, so one host cannot
-    // rotate through its addresses for a fresh budget.
-    keyGenerator: (req: Request) => ipKeyGenerator(resolveClientIp(req)),
-    handler: (req: Request, res: Response) => {
-      routeLogger.warn("whoop_connect_rate_limited", { clientIp: resolveClientIp(req) })
-      sendPage(res, 429, renderConnectPage({ error: "Zu viele Versuche. Warte eine Minute." }))
-    },
+  /** Limits a form's token guesses. It runs before the form parser, so a
+   *  refused try needs no parsing; each form keeps its own count. */
+  const createTokenLimiter = (limiter: {
+    logMessage: string
+    renderRefusal: (error: string) => string
+  }) => {
+    return rateLimit({
+      windowMs: Duration.fromObject({ minutes: 1 }).toMillis(),
+      limit: TOKEN_ATTEMPTS_PER_MINUTE,
+      standardHeaders: true,
+      legacyHeaders: false,
+      // ipKeyGenerator keys an IPv6 address by its /56, so one host cannot
+      // rotate through its addresses for a fresh budget.
+      keyGenerator: (req: Request) => ipKeyGenerator(resolveClientIp(req)),
+      handler: (req: Request, res: Response) => {
+        routeLogger.warn(limiter.logMessage, { clientIp: resolveClientIp(req) })
+        sendPage(res, 429, limiter.renderRefusal("Zu viele Versuche. Warte eine Minute."))
+      },
+    })
+  }
+
+  const connectLimiter = createTokenLimiter({
+    logMessage: "whoop_connect_rate_limited",
+    renderRefusal: (error) => renderConnectPage({ error }),
   })
 
   router.post(
@@ -233,6 +313,112 @@ export const createWhoopRoutes = (params: {
     // outcome.
     void params.sync.run(params.logger)
     sendPage(res, 200, renderConnectedPage({ healthFolder: params.healthFolder }))
+  })
+
+  router.get("/whoop/import", (_req: Request, res: Response) => {
+    sendPage(res, 200, renderImportPage())
+  })
+
+  const importLimiter = createTokenLimiter({
+    logMessage: "whoop_import_rate_limited",
+    renderRefusal: (error) => renderImportPage({ error }),
+  })
+
+  const importUpload = async (
+    upload: Buffer,
+    logger: Logger,
+  ): Promise<JournalImportResult | null> => {
+    try {
+      return await params.journalImport.importUpload(upload, logger)
+    } catch (error) {
+      logger.error("whoop_import_failed", { error: describeError(error) })
+      return null
+    }
+  }
+
+  router.post(
+    "/whoop/import",
+    importLimiter,
+    express.raw({ type: "multipart/form-data", limit: MAX_UPLOAD_BYTES }),
+    async (req: Request, res: Response) => {
+      const importLogger = routeLogger.child({ clientIp: resolveClientIp(req) })
+      const form = await readUploadForm(req.body, req.get("content-type"))
+
+      if (form.status === "unreadable") {
+        importLogger.warn("whoop_import_unreadable_form", { error: describeError(form.error) })
+        sendPage(
+          res,
+          400,
+          renderImportPage({
+            error:
+              "Der Server konnte das Formular nicht lesen. Lade die Seite neu und versuche es erneut.",
+          }),
+        )
+        return
+      }
+
+      const hasValidToken =
+        form.token !== null && matchesPastedServerToken(form.token, params.authToken)
+
+      if (!hasValidToken) {
+        importLogger.warn("whoop_import_bad_token")
+        sendPage(
+          res,
+          401,
+          renderImportPage({ error: "Der Server-Token stimmt nicht. Versuche es erneut." }),
+        )
+        return
+      }
+      // The file field is required in the form, so only a hand-made request
+      // arrives without a file.
+      if (!form.upload) {
+        importLogger.warn("whoop_import_without_file")
+        sendPage(res, 400, renderImportPage({ error: "Wähle die Export-Datei aus." }))
+        return
+      }
+
+      const result = await importUpload(form.upload, importLogger)
+
+      if (!result) {
+        sendPage(
+          res,
+          500,
+          renderImportPage({
+            error:
+              "Der Server konnte das Logbuch nicht speichern. Die Server-Logs nennen den Grund.",
+          }),
+        )
+        return
+      }
+      if (result.status === "imported") {
+        sendPage(res, 200, renderImportedPage(result))
+        return
+      }
+
+      const refusal = IMPORT_REFUSALS[result.status]
+      sendPage(res, refusal.status, renderImportPage({ error: refusal.error }))
+    },
+  )
+
+  // The upload parser refuses a body over the limit before the handler
+  // runs; the owner gets the form back with the reason, and any other error
+  // goes on to the server's error handler.
+  router.use("/whoop/import", (error: unknown, req: Request, res: Response, next: NextFunction) => {
+    const isUploadTooLarge =
+      isHttpClientError(error) && "type" in error && error.type === BODY_TOO_LARGE_ERROR_TYPE
+
+    if (!isUploadTooLarge) {
+      next(error)
+      return
+    }
+    routeLogger.warn("whoop_import_too_large", { clientIp: resolveClientIp(req) })
+    sendPage(
+      res,
+      413,
+      renderImportPage({
+        error: "Die Datei ist größer als 10 MB. Lade nur die ZIP-Datei aus der Whoop-Mail hoch.",
+      }),
+    )
   })
 
   router.get("/privacy", (_req: Request, res: Response) => {

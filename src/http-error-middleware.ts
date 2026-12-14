@@ -5,7 +5,7 @@ import { describeError } from "./utils/describe-error.js"
 import { isHttpClientError } from "./utils/is-http-client-error.js"
 
 /** The `type` body-parser gives the error for a body over its size limit. */
-const BODY_TOO_LARGE_ERROR_TYPE = "entity.too.large"
+export const BODY_TOO_LARGE_ERROR_TYPE = "entity.too.large"
 
 /** Request-body errors get a short 4xx warning; server failures retain their stack. */
 export const createErrorMiddleware = ({

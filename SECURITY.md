@@ -19,9 +19,10 @@ notes below describe what the maintainer uses.
   consent page. On the `:remote` image it also serves the `/setup` sign-in
   page in setup mode (see [Setup mode](#setup-mode-remote-image))
 - **WHOOP connection (optional)** — with `HEALTH_ENABLED=true` the server
-  also serves `/whoop/connect`, `/whoop/callback` and `/privacy`, signs in to
-  the owner's WHOOP account over OAuth 2.0 and fetches their health data on a
-  schedule (see [WHOOP connection](#whoop-connection))
+  also serves `/whoop/connect`, `/whoop/callback`, `/whoop/import` and
+  `/privacy`, signs in to the owner's WHOOP account over OAuth 2.0, fetches
+  their health data on a schedule and imports the journal from a WHOOP data
+  export the owner uploads (see [WHOOP connection](#whoop-connection))
 - **SQLite** — FTS5 search index and OAuth token persistence. User-supplied
   search queries are parameterized, not interpolated
 - **File system access** — vault reads and writes. Path traversal is blocked
@@ -434,13 +435,20 @@ error:
 
 ### WHOOP connection
 
-With `HEALTH_ENABLED=true`, `/whoop/connect` and `/whoop/callback` need no
-sign-in, so the form checks the server token itself and the callback accepts
-only a sign-in this server started:
+With `HEALTH_ENABLED=true`, `/whoop/connect`, `/whoop/callback` and
+`/whoop/import` need no sign-in, so the forms check the server token
+themselves and the callback accepts only a sign-in this server started:
 
 - **Token-checked** — `POST /whoop/connect` needs `MCP_AUTH_TOKEN` and the
   owner's ticked consent, and allows 5 submissions per minute per client IP,
   bounding guesses of the token
+- **Bounded uploads** — `POST /whoop/import` needs `MCP_AUTH_TOKEN`, allows
+  5 submissions per minute per client IP, and refuses a body over 10 MB.
+  The file is unpacked only after the token check: each ZIP entry inflates to
+  its declared size at most and must match its CRC-32, a gzip layer or an
+  entry stops at 50 MB unpacked, and encrypted, ZIP64 and multi-disk
+  archives are refused, so a crafted archive cannot exhaust memory. Nothing
+  is stored before the owner has consented on the connect form
 - **Single-use state** — each sign-in gets 32 random bytes of `state`, held
   for 10 minutes and at most 10 at a time. The callback refuses an unknown,
   used or expired `state`, so a forged callback cannot connect another WHOOP

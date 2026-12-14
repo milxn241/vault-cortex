@@ -141,17 +141,69 @@ describe("renderDayProperties", () => {
 
 describe("renderDaySection", () => {
   it("lists recovery, sleep, strain and workouts in German, then links the daily note", () => {
-    expect(renderDaySection(DAY, "05 - Journal/2026-12-13")).toEqual(DAY_SECTION)
+    const section = renderDaySection({
+      day: DAY,
+      dailyNoteTarget: "05 - Journal/2026-12-13",
+      journalAnswers: null,
+    })
+
+    expect(section).toEqual(DAY_SECTION)
   })
 
   it("leaves out the daily note link when none can be named", () => {
-    expect(renderDaySection(DAY, null)).toEqual([...DAY_SECTION.slice(0, 7), "", END_COMMENT])
+    const section = renderDaySection({ day: DAY, dailyNoteTarget: null, journalAnswers: null })
+
+    expect(section).toEqual([...DAY_SECTION.slice(0, 7), "", END_COMMENT])
   })
 
   it("shows naps on their own line", () => {
-    const section = renderDaySection({ ...EMPTY_DAY, napAsleepMs: 1_500_000 }, null)
+    const section = renderDaySection({
+      day: { ...EMPTY_DAY, napAsleepMs: 1_500_000 },
+      dailyNoteTarget: null,
+      journalAnswers: null,
+    })
 
     expect(section).toEqual(["## Whoop", "", "- Nickerchen: 0:25 h", "", END_COMMENT])
+  })
+
+  it("counts the journal answers and lists the questions answered yes in German order", () => {
+    const section = renderDaySection({
+      day: EMPTY_DAY,
+      dailyNoteTarget: "05 - Journal/2026-12-14",
+      journalAnswers: {
+        "Zeit im Freien verbracht?": true,
+        "Alkohol getrunken?": false,
+        "Über 10.000 Schritte gegangen?": true,
+        "Koffein getrunken?": true,
+      },
+    })
+
+    expect(section).toEqual([
+      "## Whoop",
+      "",
+      "- Logbuch: 3 × Ja · 1 × Nein",
+      "- Logbuch mit Ja: Koffein getrunken? · Über 10.000 Schritte gegangen? · Zeit im Freien verbracht?",
+      "",
+      "Tagesnotiz: [[05 - Journal/2026-12-14|2026-12-14]]",
+      "",
+      END_COMMENT,
+    ])
+  })
+
+  it("shows only the count when every journal question was answered no", () => {
+    const section = renderDaySection({
+      day: EMPTY_DAY,
+      dailyNoteTarget: null,
+      journalAnswers: { "Alkohol getrunken?": false, "Koffein getrunken?": false },
+    })
+
+    expect(section).toEqual(["## Whoop", "", "- Logbuch: 0 × Ja · 2 × Nein", "", END_COMMENT])
+  })
+
+  it("writes no journal line for a day without answers", () => {
+    const section = renderDaySection({ day: EMPTY_DAY, dailyNoteTarget: null, journalAnswers: {} })
+
+    expect(section).toEqual(["## Whoop", "", "", END_COMMENT])
   })
 })
 

@@ -38,3 +38,13 @@ export const bodyMeasurementStateSchema = z.object({
 })
 
 export type BodyMeasurementState = z.infer<typeof bodyMeasurementStateSchema>
+
+/** The WHOOP journal from the owner's uploads of the app's data export: each
+ *  date's questions and whether each was answered yes. */
+export const journalStateSchema = z.object({
+  /** When the owner last uploaded an export. */
+  importedAt: z.string(),
+  days: z.record(z.string(), z.record(z.string(), z.boolean())),
+})
+
+export type JournalState = z.infer<typeof journalStateSchema>

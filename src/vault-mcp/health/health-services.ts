@@ -1,6 +1,7 @@
 /** The health module's services, built once per server process while
  *  HEALTH_ENABLED is on: the health store, the WHOOP token store and sync,
- *  the sign-in routes, and the queries the health tools answer from. Their
+ *  the journal import, the sign-in and import routes, and the queries the
+ *  health tools answer from. Their
  *  files sit beside the search index, outside the vault, so they outlive the
  *  container on the same volume and never sync. */
 
@@ -14,6 +15,7 @@ import { createHealthQueries } from "./health-queries.js"
 import type { HealthQueries } from "./health-queries.js"
 import { createHealthStore } from "./health-store.js"
 import type { HealthStore } from "./health-store.js"
+import { createJournalImport } from "./journal-import.js"
 import { createWhoopClient } from "./whoop-client.js"
 import { createWhoopRoutes } from "./whoop-routes.js"
 import { createWhoopSync } from "./whoop-sync.js"
@@ -77,6 +79,15 @@ export const createHealthServices = (params: {
     store,
     safety: params.safety,
   })
+  const journalImport = createJournalImport({
+    vaultPath: params.vaultPath,
+    healthFolder: config.healthFolder,
+    readOnlyMode: params.readOnlyMode,
+    changeLogPath: params.changeLogPath,
+    safety: params.safety,
+    store,
+    sync,
+  })
   const routes = createWhoopRoutes({
     authToken: params.authToken,
     app: whoopApp,
@@ -84,6 +95,7 @@ export const createHealthServices = (params: {
     tokens,
     store,
     sync,
+    journalImport,
     resolveClientIp: params.resolveClientIp,
     logger,
   })

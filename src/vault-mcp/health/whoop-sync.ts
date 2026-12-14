@@ -3,7 +3,8 @@
  *     has been imported once;
  *  2. stores them, sealed, in the health store;
  *  3. writes the day note of every day whose content changed since the sync
- *     last wrote it, keeping the owner's text outside the `## Whoop` section;
+ *     last wrote it, WHOOP's values with the journal answers the owner
+ *     uploaded, keeping the owner's text outside the `## Whoop` section;
  *  4. writes the weekly reports of the newest day's week and the week before
  *     the same way, so a week's report is complete once the next week begins
  *     and still follows WHOOP's rescoring of its last days.
@@ -37,7 +38,12 @@ import {
   renderDaySection,
   WHOOP_WRITER,
 } from "./health-notes.js"
-import { consentSchema, EMPTY_SYNC_PROGRESS, syncProgressSchema } from "./health-state.js"
+import {
+  consentSchema,
+  EMPTY_SYNC_PROGRESS,
+  journalStateSchema,
+  syncProgressSchema,
+} from "./health-state.js"
 import type { BodyMeasurementState } from "./health-state.js"
 import type { HealthStore } from "./health-store.js"
 import { renderWeekProperties, renderWeekSection, weekNotePath } from "./health-week-notes.js"
@@ -213,11 +219,16 @@ export const createWhoopSync = (params: {
     logger: Logger,
   ): Promise<RenderedNote[]> => {
     const dailyNoteTargets = await readDailyNoteTargets([...days.keys()], logger)
+    const journalDays = store.readState("journal", journalStateSchema)?.days ?? {}
 
     return [...days.values()].map((day) => ({
       path: dayNotePath(healthFolder, day.date),
       properties: renderDayProperties(day),
-      sectionLines: renderDaySection(day, dailyNoteTargets.get(day.date) ?? null),
+      sectionLines: renderDaySection({
+        day,
+        dailyNoteTarget: dailyNoteTargets.get(day.date) ?? null,
+        journalAnswers: journalDays[day.date] ?? null,
+      }),
     }))
   }
 
@@ -429,6 +440,14 @@ export const createWhoopSync = (params: {
     return inFlightRun
   }
 
+  /** Runs the sync once the run in progress, if any, has finished, so the
+   *  new run reads what was stored after that run began. Never rejects. */
+  const queueRun = async (logger: Logger): Promise<void> => {
+    // A run never rejects, so awaiting it only waits for it to end.
+    await inFlightRun
+    return run(logger)
+  }
+
   /** Runs the sync shortly after startup and then every `interval`, as a
    *  timeout chain, so a slow run never overlaps the next. The timers are
    *  unref'd and never hold the process open. */
@@ -443,5 +462,5 @@ export const createWhoopSync = (params: {
     setTimeout(() => void runAndReschedule(), FIRST_RUN_DELAY.toMillis()).unref()
   }
 
-  return { run, startSchedule }
+  return { run, queueRun, startSchedule }
 }

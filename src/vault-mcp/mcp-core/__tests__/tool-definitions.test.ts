@@ -5088,7 +5088,10 @@ describe("health tools", () => {
 
     expect(result).toEqual({ content: [{ type: "text", text: JSON.stringify(days) }] })
     expect(getDays).toHaveBeenCalledTimes(1)
-    expect(getDays).toHaveBeenCalledWith({ from: "2026-12-12", to: "2026-12-13" }, expect.anything())
+    expect(getDays).toHaveBeenCalledWith(
+      { from: "2026-12-12", to: "2026-12-13" },
+      expect.anything(),
+    )
   })
 
   it("health_days returns a refused range as a tool error", async () => {
@@ -5174,9 +5177,10 @@ describe("health tools", () => {
       true,
       true,
     ])
-    expect([disabledText.includes("health_days"), disabledText.includes("health_patterns")]).toEqual(
-      [false, false],
-    )
+    expect([
+      disabledText.includes("health_days"),
+      disabledText.includes("health_patterns"),
+    ]).toEqual([false, false])
   })
 
   it("health_days names the decisions note only while one is set", () => {
@@ -5189,8 +5193,8 @@ describe("health tools", () => {
     }
 
     expect([describeDays("Notes/Decisions.md"), describeDays(null)]).toEqual([
-      "WHOOP values for a range of dates, each with the day's context: the properties of the date's daily note (what was recorded about the day, such as stress, caffeine or events) and the titles of the decisions dated that day in Notes/Decisions.md.",
-      "WHOOP values for a range of dates, each with the day's context: the properties of the date's daily note (what was recorded about the day, such as stress, caffeine or events).",
+      "WHOOP values for a range of dates, each with the day's context: the WHOOP journal answers the owner uploaded, the properties of the date's daily note (what was recorded about the day, such as stress, caffeine or events) and the titles of the decisions dated that day in Notes/Decisions.md.",
+      "WHOOP values for a range of dates, each with the day's context: the WHOOP journal answers the owner uploaded, the properties of the date's daily note (what was recorded about the day, such as stress, caffeine or events).",
     ])
   })
 

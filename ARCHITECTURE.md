@@ -639,12 +639,27 @@ read-only health tools. `health-services.ts` builds it once per process.
   body measurement.
 - **Store** — `health-store.ts` keeps each record sealed in `health.db`,
   reports which records changed, and refuses a key that did not seal it.
+- **Journal** — WHOOP's API has no journal, so the owner uploads the data
+  export the WHOOP app mails on `/whoop/import` (`whoop-routes.ts`):
+  1. `whoop-journal.ts` takes the export's ZIP archive, gzip-wrapped as
+     WHOOP's download serves it or not, or the journal CSV alone
+     (`utils/zip-archive.ts`, `utils/csv.ts`), and finds the journal by its
+     German or English header row;
+  2. it dates each answer by its cycle's start, as the days are dated, and
+     counts a question answered twice for a date as yes when either answer
+     is; every question is kept, and the notes column is never read;
+  3. `journal-import.ts` stores the answers sealed, replacing the dates the
+     upload holds and keeping the others, adds one change-log line, and
+     queues a sync run after any run in progress, so the day notes get the
+     answers even when a run was writing them during the upload.
 - **Days** — `health-days.ts` dates each WHOOP cycle by the waking day it
   covers, in the record's own `timezone_offset`, so a day holds the night
   before it (sleep, recovery) and that day's strain and workouts.
 - **Notes** — `health-notes.ts` renders a day's properties and its `Whoop`
   section, which ends at a `%%` comment so the owner's text below it
-  survives every rewrite.
+  survives every rewrite. The section lists the journal questions answered
+  yes and counts the others, so a vault search for a question finds the days
+  it was answered yes.
 - **Weekly reports** — `health-weeks.ts` sums an ISO week up (each metric's
   median against the baseline before its Monday, bedtimes, workouts, each
   kind of alert once with its day count, goal progress over the week's
@@ -677,7 +692,9 @@ read-only health tools. `health-services.ts` builds it once per process.
   `Gesundheitsziele.md` in the health folder.
 - **Queries** — `health-queries.ts` answers `health_overview`,
   `health_days` and `health_patterns`, and the active alerts that
-  `vault_find_context` adds to every answer. It rebuilds the days from the
+  `vault_find_context` adds to every answer. Each journal question becomes a
+  pattern factor, unknown on dates it was not answered, and the overview
+  flags an upload older than 30 days. It rebuilds the days from the
   store only after a sync run succeeded. Alerts are computed per call and
   never stored, so they disappear once the values recover or the newest
   data is more than two days old.

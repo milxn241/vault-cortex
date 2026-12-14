@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DateTime } from "luxon"
-import { toIsoDate } from "../../../utils/iso-time.js"
+import { toIsoDate, toIsoTime } from "../../../utils/iso-time.js"
 import { createHealthQueries } from "../health-queries.js"
 import type { SyncProgress } from "../health-state.js"
 import { createHealthStore } from "../health-store.js"
@@ -280,6 +280,44 @@ describe("getOverview", () => {
 
     expect(overview.newest?.recovery).toEqual({ value: 40 })
   })
+
+  it.each([
+    { label: "asks for a new upload 31 days after the last", uploadedDaysAgo: 31, importDue: true },
+    { label: "asks for none 29 days after the last upload", uploadedDaysAgo: 29, importDue: false },
+  ])("summarizes the journal and $label", async ({ uploadedDaysAgo, importDue }) => {
+    const { store, queries, logger } = await setUpQueries({
+      connection: { state: "not_connected" },
+      syncProgress: {
+        lastRunAt: null,
+        lastSuccessAt: null,
+        historyImportedAt: null,
+        lastError: null,
+      },
+    })
+    const importedAt = toIsoTime(DateTime.now().toUTC().minus({ days: uploadedDaysAgo }))
+    store.writeState("journal", {
+      importedAt,
+      days: {
+        "2026-11-02": { "Koffein getrunken?": true },
+        "2026-11-01": { "Koffein getrunken?": false },
+      },
+    })
+
+    const overview = await queries.getOverview(logger)
+
+    expect(overview).toEqual({
+      connection: "not_connected",
+      days_on_record: 0,
+      alerts: [],
+      journal: {
+        imported_at: importedAt,
+        days: 2,
+        first_date: "2026-11-01",
+        newest_date: "2026-11-02",
+        ...(importDue && { import_due: true }),
+      },
+    })
+  })
 })
 
 describe("getDays", () => {
@@ -389,6 +427,39 @@ describe("getDays", () => {
     const { queries, logger } = await setUpQueries()
 
     await expect(queries.getDays(range, logger)).rejects.toThrow(new Error(message))
+  })
+
+  it("adds each date's journal answers, yes and no in German order", async () => {
+    const { store, queries, logger } = await setUpQueries({ days: [{ date: "2026-12-13" }] })
+    store.writeState("journal", {
+      importedAt: "2026-12-14T06:00:00.000Z",
+      days: {
+        "2026-12-12": { "Zeit im Freien verbracht?": false, "Über 10.000 Schritte?": false },
+        "2026-12-13": {
+          "Zeit im Freien verbracht?": true,
+          "Koffein getrunken?": true,
+          "Alkohol getrunken?": false,
+        },
+      },
+    })
+
+    const result = await queries.getDays({ from: "2026-12-11", to: "2026-12-13" }, logger)
+
+    expect(result.days).toEqual([
+      { date: "2026-12-11" },
+      {
+        date: "2026-12-12",
+        journal: { yes: [], no: ["Über 10.000 Schritte?", "Zeit im Freien verbracht?"] },
+      },
+      {
+        date: "2026-12-13",
+        whoop: DEFAULT_WHOOP_VALUES,
+        journal: {
+          yes: ["Koffein getrunken?", "Zeit im Freien verbracht?"],
+          no: ["Alkohol getrunken?"],
+        },
+      },
+    ])
   })
 })
 
@@ -611,6 +682,50 @@ describe("findPatterns", () => {
         ],
       },
     ])
+  })
+
+  it("forms one factor per journal question, unknown on dates it was not answered", async () => {
+    // Answered yes on the factor evenings and no on the others, except
+    // 2026-11-18, so the morning after it counts on neither side.
+    const answeredDates = Array.from({ length: 20 }, (_unused, index) => {
+      return shiftIsoDate("2026-10-31", index)
+    }).filter((date) => date !== "2026-11-18")
+    const { store, queries, logger } = await setUpQueries({
+      days: buildNovemberDays({ lowDates: NEXT_MORNINGS, workoutDates: NEXT_MORNINGS }),
+    })
+    store.writeState("journal", {
+      importedAt: "2026-11-21T06:00:00.000Z",
+      days: Object.fromEntries(
+        answeredDates.map((date) => [
+          date,
+          { "Alkohol getrunken?": FACTOR_EVENINGS.includes(date) },
+        ]),
+      ),
+    })
+
+    const result = await queries.findPatterns(
+      { ...NOVEMBER, metric: "hrv", factor: "Logbuch" },
+      logger,
+    )
+
+    expect(result).toEqual({
+      from: "2026-11-01",
+      to: "2026-11-20",
+      metrics: ["hrv"],
+      patterns: [
+        {
+          factor: "logbuch: Alkohol getrunken?",
+          comparisons: [
+            {
+              metric: "hrv",
+              with: { days: 6, median: 40 },
+              without: { days: 13, median: 50 },
+              difference: -10,
+            },
+          ],
+        },
+      ],
+    })
   })
 
   it("lists the factors with too few days to compare", async () => {

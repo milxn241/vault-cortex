@@ -2,10 +2,10 @@
  *  notes, each returning its JSON shape:
  *  - the overview: the connection, the newest day against the baselines, the
  *    active alerts, goal progress and body measurements;
- *  - a range of days with their context: WHOOP values, daily note properties
- *    and the decisions made that day;
- *  - patterns: the days after each context factor against the other days,
- *    per metric, with the day count on both sides;
+ *  - a range of days with their context: WHOOP values, journal answers,
+ *    daily note properties and the decisions made that day;
+ *  - patterns: the days after each context factor or journal question
+ *    against the other days, per metric, with the day count on both sides;
  *  - the active alerts alone, for the context lookup.
  *  The days are rebuilt from the store only after a sync run succeeded. */
 
@@ -32,10 +32,21 @@ import { healthContext } from "./health-context.js"
 import type { DayContext, Decision } from "./health-context.js"
 import { buildHealthDays } from "./health-days.js"
 import type { HealthDay, WorkoutSummary } from "./health-days.js"
-import { describeAlert, goalsNotePath, toClockTime, toSportName } from "./health-notes.js"
-import { bodyMeasurementStateSchema, syncProgressSchema } from "./health-state.js"
-import type { BodyMeasurementState } from "./health-state.js"
+import {
+  describeAlert,
+  goalsNotePath,
+  splitJournalAnswers,
+  toClockTime,
+  toSportName,
+} from "./health-notes.js"
+import {
+  bodyMeasurementStateSchema,
+  journalStateSchema,
+  syncProgressSchema,
+} from "./health-state.js"
+import type { BodyMeasurementState, JournalState } from "./health-state.js"
 import type { HealthStore } from "./health-store.js"
+import type { JournalAnswers, JournalDays } from "./whoop-journal.js"
 import type { WhoopConnectionStatus, WhoopTokenStore } from "./whoop-token-store.js"
 
 export type AlertSummary = {
@@ -55,6 +66,14 @@ type GoalsSummary = {
   workouts_per_week?: { goal: number; this_week: number; last_7_days: number }
 }
 
+type JournalSummary = {
+  imported_at: string
+  days: number
+  first_date: string
+  newest_date: string
+  import_due?: true
+}
+
 type HealthOverview = {
   connection: WhoopConnectionStatus["state"]
   reconnect_reason?: string
@@ -67,6 +86,7 @@ type HealthOverview = {
   alerts: AlertSummary[]
   goals?: GoalsSummary
   body?: { height_m?: number; weight_kg?: number; max_heart_rate?: number }
+  journal?: JournalSummary
 }
 
 type WorkoutEntry = { sport: string; start: string; minutes: number; strain?: number }
@@ -82,6 +102,7 @@ type WhoopValues = Partial<Record<HealthMetric, number>> & {
 type DayEntry = {
   date: string
   whoop?: WhoopValues
+  journal?: { yes: string[]; no: string[] }
   daily_note?: string
   context?: Record<string, unknown>
   decisions?: string[]
@@ -143,6 +164,11 @@ const MIN_LISTED_FACTOR_DAYS = 2
 
 const DECISION_FACTOR = "entscheidung"
 const WORKOUT_FACTOR = "training"
+const JOURNAL_FACTOR_PREFIX = "logbuch: "
+
+// The journal comes only from the owner's uploads of WHOOP's export; after a
+// month without one, the patterns miss the newest answers.
+export const JOURNAL_IMPORT_DUE_DAYS = 30
 
 const toHours = (milliseconds: number): number => roundTo(milliseconds / MS_PER_HOUR, 1)
 
@@ -252,6 +278,24 @@ const toBodySummary = (body: BodyMeasurementState): HealthOverview["body"] => {
   return Object.keys(summary).length > 0 ? summary : undefined
 }
 
+const toJournalSummary = (journal: JournalState, now: DateTime): JournalSummary | undefined => {
+  const dates = Object.keys(journal.days).toSorted()
+  const firstDate = dates.at(0)
+  const newestDate = dates.at(-1)
+
+  if (!firstDate || !newestDate) return undefined
+
+  const importedAt = DateTime.fromISO(journal.importedAt)
+  const isImportDue = importedAt < now.minus({ days: JOURNAL_IMPORT_DUE_DAYS })
+  return {
+    imported_at: journal.importedAt,
+    days: dates.length,
+    first_date: firstDate,
+    newest_date: newestDate,
+    ...(isImportDue && { import_due: true }),
+  }
+}
+
 const toWorkoutEntry = (workout: WorkoutSummary): WorkoutEntry => {
   const strain = roundOrNull(workout.strain, 1)
 
@@ -292,15 +336,17 @@ const toWhoopValues = (day: HealthDay): WhoopValues => {
 const toDayEntry = (params: {
   date: string
   day: HealthDay | undefined
+  journalAnswers: JournalAnswers | undefined
   context: DayContext | undefined
   decisions: readonly Decision[]
 }): DayEntry => {
-  const { date, day, context, decisions } = params
+  const { date, day, journalAnswers, context, decisions } = params
   const hasContextProperties = context !== undefined && Object.keys(context.properties).length > 0
 
   return {
     date,
     ...(day && { whoop: toWhoopValues(day) }),
+    ...(journalAnswers && { journal: splitJournalAnswers(journalAnswers) }),
     ...(context && { daily_note: context.path }),
     ...(hasContextProperties && { context: { ...context.properties } }),
     ...(decisions.length > 0 && { decisions: decisions.map((decision) => decision.title) }),
@@ -410,6 +456,17 @@ const buildDecisionFactor = (decisions: readonly Decision[]): Factor | null => {
   }
 }
 
+/** One factor per journal question: it holds where the question was
+ *  answered yes, and is unknown on dates it was not answered. */
+const buildJournalFactors = (journalDays: JournalDays): Factor[] => {
+  const questions = new Set(Object.values(journalDays).flatMap((answers) => Object.keys(answers)))
+
+  return [...questions].map((question) => ({
+    name: `${JOURNAL_FACTOR_PREFIX}${question}`,
+    heldOn: (date: string) => journalDays[date]?.[question] ?? null,
+  }))
+}
+
 const buildWorkoutFactor = (daysByDate: ReadonlyMap<string, HealthDay>): Factor => ({
   name: WORKOUT_FACTOR,
   heldOn: (date) => {
@@ -478,6 +535,10 @@ export const createHealthQueries = (params: {
 
   const today = (): string => toIsoDate(DateTime.now())
 
+  const readJournalDays = (): JournalDays => {
+    return store.readState("journal", journalStateSchema)?.days ?? {}
+  }
+
   const getOverview = async (logger: Logger): Promise<HealthOverview> => {
     const [connection, goals] = await Promise.all([
       params.tokens.readStatus(),
@@ -485,11 +546,13 @@ export const createHealthQueries = (params: {
     ])
     const progress = store.readState("sync_progress", syncProgressSchema)
     const body = store.readState("body_measurement", bodyMeasurementStateSchema)
+    const journal = store.readState("journal", journalStateSchema)
     const days = readDays(logger)
     const [firstDay] = days
     const newestDay = days.at(-1)
     const goalProgress = goals ? findGoalProgress(days, goals) : null
     const bodySummary = body ? toBodySummary(body) : undefined
+    const journalSummary = journal ? toJournalSummary(journal, DateTime.now()) : undefined
 
     return {
       connection: connection.state,
@@ -505,6 +568,7 @@ export const createHealthQueries = (params: {
       alerts: findActiveAlerts(days, today()).map(toAlertSummary),
       ...(goalProgress && { goals: toGoalsSummary(goalProgress) }),
       ...(bodySummary && { body: bodySummary }),
+      ...(journalSummary && { journal: journalSummary }),
     }
   }
 
@@ -519,6 +583,7 @@ export const createHealthQueries = (params: {
     })
     const dates = listDates(from, to)
     const daysByDate = new Map(readDays(logger).map((day) => [day.date, day]))
+    const journalDays = readJournalDays()
     const [contexts, decisions] = await Promise.all([
       healthContext.readDayContexts({ vaultPath, dates, dailyNotesEnvSettings }, logger),
       readDecisions(logger),
@@ -528,6 +593,7 @@ export const createHealthQueries = (params: {
       toDayEntry({
         date,
         day: daysByDate.get(date),
+        journalAnswers: journalDays[date],
         context: contexts.get(date),
         decisions: decisions.filter((decision) => decision.date === date),
       }),
@@ -565,6 +631,7 @@ export const createHealthQueries = (params: {
     const factorPrefix = request.factor?.trim().toLowerCase() ?? ""
     const factors = [
       ...buildContextFactors(contexts),
+      ...buildJournalFactors(readJournalDays()),
       buildDecisionFactor(decisions),
       buildWorkoutFactor(new Map(allDays.map((day) => [day.date, day]))),
     ]

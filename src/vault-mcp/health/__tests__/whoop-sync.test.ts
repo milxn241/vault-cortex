@@ -535,4 +535,83 @@ describe("createWhoopSync.run", () => {
 
     expect(await listDayNotes(fixture)).toEqual([`${nightDate(1)} Whoop.md`])
   })
+  it("starts a queued run after the run in progress, where a second run call joins it", async () => {
+    const fixture = await setUpSync()
+    serveTwoNights(fixture)
+
+    await Promise.all([fixture.sync.run(fixture.logger), fixture.sync.run(fixture.logger)])
+    const runsAfterJoin = findLogLines(fixture.lines, "whoop_sync_finished").length
+    await Promise.all([fixture.sync.run(fixture.logger), fixture.sync.queueRun(fixture.logger)])
+
+    expect([runsAfterJoin, findLogLines(fixture.lines, "whoop_sync_finished").length]).toEqual([
+      1, 3,
+    ])
+  })
+
+  it("writes the journal answers stored for a day into its section", async () => {
+    const fixture = await setUpSync()
+    const lastNight = nightRecords({ cycleId: 2, daysAgo: 1 })
+    fixture.server.setCollection("/v2/cycle", [lastNight.cycle])
+    fixture.server.setCollection("/v2/recovery", [lastNight.recovery])
+    const date = nightDate(1)
+    fixture.store.writeState("journal", {
+      importedAt: "2026-12-14T06:00:00.000Z",
+      days: { [date]: { "Koffein getrunken?": true, "Alkohol getrunken?": false } },
+    })
+
+    await fixture.sync.run(fixture.logger)
+
+    expect(await readVaultNote(fixture, dayNotePath(date))).toBe(
+      [
+        "---",
+        "type: whoop-tag",
+        `datum: ${date}`,
+        "recovery: 67",
+        "hrv: 54.2",
+        "ruhepuls: 52",
+        "spo2: 96.5",
+        "hauttemperatur: 33.4",
+        "strain: 12.4",
+        "kalorien: 2410",
+        "puls_durchschnitt: 68",
+        "puls_max: 165",
+        "workouts: 0",
+        "updated_by: whoop",
+        "---",
+        "## Whoop",
+        "",
+        "- Erholung: 67 % · HRV 54,2 ms · Ruhepuls 52 · SpO2 96,5 % · Haut 33,4 °C",
+        "- Belastung: Strain 12,4 · 2.410 kcal · Puls Ø 68 · max 165",
+        "- Logbuch: 1 × Ja · 1 × Nein",
+        "- Logbuch mit Ja: Koffein getrunken?",
+        "",
+        `Tagesnotiz: [[05 - Journal/${date}|${date}]]`,
+        "",
+        "%% Ende des Whoop-Abschnitts. Eigene Notizen darunter bleiben erhalten. %%",
+        "",
+      ].join("\n"),
+    )
+  })
+
+  it("rewrites a day note whose journal answers changed after it was written", async () => {
+    const fixture = await setUpSync()
+    serveTwoNights(fixture)
+    await fixture.sync.run(fixture.logger)
+    const date = nightDate(1)
+    const textBeforeImport = await readVaultNote(fixture, dayNotePath(date))
+
+    fixture.store.writeState("journal", {
+      importedAt: "2026-12-14T06:00:00.000Z",
+      days: { [date]: { "Koffein getrunken?": true } },
+    })
+    await fixture.sync.run(fixture.logger)
+
+    expect(await readVaultNote(fixture, dayNotePath(date))).toBe(
+      textBeforeImport.replace(
+        "max 165\n",
+        "max 165\n- Logbuch: 1 × Ja · 0 × Nein\n- Logbuch mit Ja: Koffein getrunken?\n",
+      ),
+    )
+    expect(lastSyncSummary(fixture.lines)?.writtenNotes).toBe(1)
+  })
 })

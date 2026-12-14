@@ -106,10 +106,14 @@ const toLocalDate = (isoTime: string, timezoneOffset: string): string | null => 
 // waking day the cycle covers, whichever side of midnight the night began.
 const CYCLE_DAY_SHIFT_HOURS = 12
 
+/** The date of the cycle that starts at `localStart`, a time in the cycle's
+ *  own UTC offset; null for an invalid time. */
+export const toCycleDateFromStart = (localStart: DateTime): string | null => {
+  return localStart.plus({ hours: CYCLE_DAY_SHIFT_HOURS }).toISODate()
+}
+
 export const toCycleDate = (cycle: WhoopCycle): string | null => {
-  return toLocalDateTime(cycle.start, cycle.timezone_offset)
-    .plus({ hours: CYCLE_DAY_SHIFT_HOURS })
-    .toISODate()
+  return toCycleDateFromStart(toLocalDateTime(cycle.start, cycle.timezone_offset))
 }
 
 const toMillis = (isoTime: string): number => DateTime.fromISO(isoTime).toMillis()

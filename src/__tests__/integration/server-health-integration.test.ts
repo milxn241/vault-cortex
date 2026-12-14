@@ -1,16 +1,23 @@
 /** The WHOOP connection over real HTTP: a server booted with HEALTH_ENABLED
  *  serves the sign-in pages, takes WHOOP's answer from a local stand-in,
- *  writes the first day note from the sync the sign-in starts, and answers
- *  the health tools from the synced day. */
+ *  writes the first day note from the sync the sign-in starts, imports the
+ *  journal from an uploaded export into that note, and answers the health
+ *  tools from the synced day. */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { gzipSync } from "node:zlib"
 import { DateTime } from "luxon"
 import { z } from "zod"
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { buildZipArchive } from "../../utils/__tests__/helpers/build-zip-archive.js"
 import { startFakeWhoopServer } from "../../vault-mcp/health/__tests__/helpers/fake-whoop-server.js"
 import type { FakeWhoopServer } from "../../vault-mcp/health/__tests__/helpers/fake-whoop-server.js"
+import {
+  buildJournalCsv,
+  cycleStartingOn,
+} from "../../vault-mcp/health/__tests__/helpers/journal-export.js"
 import {
   buildCycle,
   buildRecovery,
@@ -111,6 +118,37 @@ describe("WHOOP connection over HTTP", () => {
     expect(tokenFileText).toMatch(/^v1\.[\w-]+\.[\w-]+\.[\w-]+$/)
     expect(tokenFileText).not.toContain("access-")
   })
+
+  it("imports the journal from an uploaded export into the day note", async () => {
+    // Gzip around the archive, as WHOOP's download link serves the export.
+    const exportFile = gzipSync(
+      buildZipArchive([
+        {
+          name: "logbuch_eintraege.csv",
+          content: buildJournalCsv([
+            [...cycleStartingOn(DAY_DATE), "Koffein getrunken?", "true", ""],
+            [...cycleStartingOn(DAY_DATE), "Alkohol getrunken?", "false", ""],
+          ]),
+        },
+      ]),
+    )
+    const form = new FormData()
+    form.set("token", AUTH_TOKEN)
+    form.set("export", new Blob([new Uint8Array(exportFile)]), "my_whoop_data.zip")
+
+    const response = await fetch(`${baseUrl}/whoop/import`, { method: "POST", body: form })
+
+    expect(response.status).toBe(200)
+    const dayNote = await vi.waitFor(async () => {
+      const noteText = await readFile(join(server.vaultPath, DAY_NOTE_PATH), "utf8")
+
+      if (!noteText.includes("- Logbuch")) throw new Error("the day note has no journal yet")
+      return noteText
+    }, SYNC_WAIT)
+    expect(dayNote).toContain(
+      "- Logbuch: 1 × Ja · 1 × Nein\n- Logbuch mit Ja: Koffein getrunken?\n",
+    )
+  })
 })
 
 describe("health tools over MCP", () => {
@@ -133,8 +171,8 @@ describe("health tools over MCP", () => {
   let client: Client
 
   beforeAll(async () => {
-    // The day comes from the sync that the connect test above starts, so
-    // these tests run after it.
+    // The day comes from the sync that the connect test above starts, and
+    // its journal from the import test, so these tests run after them.
     await vi.waitFor(() => readFile(join(server.vaultPath, DAY_NOTE_PATH), "utf8"), SYNC_WAIT)
     client = await createTestClient(server.port)
   }, 20_000)
@@ -165,7 +203,7 @@ describe("health tools over MCP", () => {
     })
   })
 
-  it("health_days returns the synced day's values", async () => {
+  it("health_days returns the synced day's values and journal answers", async () => {
     const result = await callTool({
       client,
       name: "health_days",
@@ -175,7 +213,13 @@ describe("health tools over MCP", () => {
     expect(JSON.parse(textContent(result))).toEqual({
       from: DAY_DATE,
       to: DAY_DATE,
-      days: [{ date: DAY_DATE, whoop: SYNCED_WHOOP_VALUES }],
+      days: [
+        {
+          date: DAY_DATE,
+          whoop: SYNCED_WHOOP_VALUES,
+          journal: { yes: ["Koffein getrunken?"], no: ["Alkohol getrunken?"] },
+        },
+      ],
     })
   })
 
