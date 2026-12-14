@@ -645,12 +645,19 @@ read-only health tools. `health-services.ts` builds it once per process.
 - **Notes** — `health-notes.ts` renders a day's properties and its `Whoop`
   section, which ends at a `%%` comment so the owner's text below it
   survives every rewrite.
+- **Weekly reports** — `health-weeks.ts` sums an ISO week up (each metric's
+  median against the baseline before its Monday, bedtimes, workouts, each
+  kind of alert once with its day count, goal progress over the week's
+  nights), and `health-week-notes.ts` renders it as `Wochen/2026-W50 Whoop.md`
+  with the same `Whoop` section, so a weekly review can embed it.
 - **Sync** — `whoop-sync.ts` runs on a timer (`HEALTH_SYNC_INTERVAL_MINUTES`)
   and right after a sign-in, one run at a time:
   1. the first run imports the full history; later runs fetch the last 4
      days, because WHOOP rescores recent records;
-  2. every run renders all days and writes only those whose rendered text
-     changed since its last write (an HMAC fingerprint);
+  2. every run renders all days and the reports of the newest day's week and
+     the week before, and writes only the notes whose rendered text changed
+     since its last write (an HMAC fingerprint); an unreadable goals note
+     skips the reports for that run instead of writing them without goals;
   3. each write takes a history snapshot and an audit row as writer
      `whoop`, and the history import adds one change-log line.
 - **Analysis** — `health-analysis.ts` is pure arithmetic over the days:

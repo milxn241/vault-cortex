@@ -9,6 +9,7 @@ import {
   listDates,
   median,
   readMetric,
+  summarizeBedtimes,
 } from "../health-analysis.js"
 import type { HealthDay } from "../health-days.js"
 import { buildHealthDay, buildSteadyDays } from "./helpers/health-day-fixtures.js"
@@ -298,7 +299,14 @@ describe("compareGroups", () => {
   }
 
   it("compares the metric on the date after the factor's days with the other dates", () => {
-    const factorDates = new Set(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"])
+    const factorDates = new Set([
+      "2026-12-01",
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-05",
+      "2026-12-06",
+    ])
 
     const comparison = compareGroups({
       days: buildHrvDays(6),
@@ -405,5 +413,40 @@ describe("findGoalProgress", () => {
 
   it("is null without days", () => {
     expect(findGoalProgress([], { sleepHours: 8, bedtime: null, workoutsPerWeek: null })).toBeNull()
+  })
+})
+
+describe("summarizeBedtimes", () => {
+  it("takes the median, earliest and latest start, with a start after midnight as later", () => {
+    const days = [
+      buildHealthDay({ date: "2026-12-07", bedtime: "23:30" }),
+      buildHealthDay({ date: "2026-12-08", bedtime: "01:15" }),
+      buildHealthDay({ date: "2026-12-09", bedtime: "22:45" }),
+    ]
+
+    expect(summarizeBedtimes(days)).toEqual({
+      nights: 3,
+      median: "23:30",
+      earliest: "22:45",
+      latest: "01:15",
+    })
+  })
+
+  it("counts only the days with a sleep", () => {
+    const days = [
+      buildHealthDay({ date: "2026-12-07", bedtime: "23:00" }),
+      buildHealthDay({ date: "2026-12-08", recovery: 70 }),
+    ]
+
+    expect(summarizeBedtimes(days)).toEqual({
+      nights: 1,
+      median: "23:00",
+      earliest: "23:00",
+      latest: "23:00",
+    })
+  })
+
+  it("is null when no day has a sleep", () => {
+    expect(summarizeBedtimes([buildHealthDay({ date: "2026-12-07", recovery: 70 })])).toBeNull()
   })
 })

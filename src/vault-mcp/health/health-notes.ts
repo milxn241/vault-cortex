@@ -65,6 +65,11 @@ export const dayNotePath = (healthFolder: string, date: string): string => {
   return `${healthFolder}/Whoop/${date.slice(0, 4)}/${date} Whoop.md`
 }
 
+/** The goals note, whose properties set the owner's health goals. */
+export const goalsNotePath = (healthFolder: string): string => {
+  return `${healthFolder}/Gesundheitsziele.md`
+}
+
 const toHours = (milliseconds: number): number | null => roundOrNull(milliseconds / MS_PER_HOUR, 1)
 
 const toMinutes = (milliseconds: number): number => Math.round(milliseconds / MS_PER_MINUTE)
@@ -79,14 +84,17 @@ export const toClockTime = (localIso: string): string => {
 
 const GERMAN_NUMBER = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 })
 
-const formatNumber = (value: number): string => GERMAN_NUMBER.format(value)
+/** A number as German text, with at most one decimal (`1.747`, `13,9`). */
+export const formatNumber = (value: number): string => GERMAN_NUMBER.format(value)
 
-/** `h:mm` of a duration. */
-const formatDuration = (milliseconds: number): string => {
-  const totalMinutes = toMinutes(milliseconds)
+/** `h:mm` of a whole number of minutes, zero or more. */
+export const formatMinutes = (totalMinutes: number): string => {
   const minutes = String(totalMinutes % 60).padStart(2, "0")
   return `${Math.floor(totalMinutes / 60)}:${minutes}`
 }
+
+/** `h:mm` of a duration. */
+const formatDuration = (milliseconds: number): string => formatMinutes(toMinutes(milliseconds))
 
 export const toSportName = (sport: string): string => {
   const sportKey = sport.trim().toLowerCase()
@@ -223,6 +231,12 @@ const renderWorkoutLine = (workout: WorkoutSummary): string => {
   return `- Workout: ${workoutLine}`
 }
 
+/** The `## Whoop` section around `contentLines`, closed by the end comment
+ *  that `mergeWhoopSection` looks for. */
+export const toWhoopSection = (contentLines: readonly string[]): string[] => {
+  return [`## ${WHOOP_SECTION_HEADING}`, "", ...contentLines, "", WHOOP_SECTION_END]
+}
+
 /** The `## Whoop` section of a day note, as lines. `dailyNoteTarget` is the
  *  daily note's vault path without `.md`, or null when none can be named. */
 export const renderDaySection = (day: HealthDay, dailyNoteTarget: string | null): string[] => {
@@ -247,7 +261,7 @@ export const renderDaySection = (day: HealthDay, dailyNoteTarget: string | null)
     ? ["", `Tagesnotiz: [[${dailyNoteTarget}|${day.date}]]`]
     : []
 
-  return [`## ${WHOOP_SECTION_HEADING}`, "", ...dataLines, ...dailyNoteLine, "", WHOOP_SECTION_END]
+  return toWhoopSection([...dataLines, ...dailyNoteLine])
 }
 
 /** Puts the section into a note body, keeping the rest of the body as it is:
@@ -292,8 +306,7 @@ export const mergeWhoopSection = (
   return [...linesBefore, ...sectionLines, ...tail].join("\n")
 }
 
-const MEDICAL_ADVICE =
-  "Halten die Werte an oder fühlst du dich unwohl, lass das ärztlich abklären."
+const MEDICAL_ADVICE = "Halten die Werte an oder fühlst du dich unwohl, lass das ärztlich abklären."
 
 /** `13.12.` of an ISO date. */
 const formatShortDate = (isoDate: string): string => {

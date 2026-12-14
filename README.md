@@ -405,9 +405,10 @@ In remote mode, turn on Obsidian Settings → Sync → **Vault configuration syn
 With `HEALTH_ENABLED=true` and an app registered on developer.whoop.com, the server connects one WHOOP account (sign in at `<PUBLIC_URL>/whoop/connect`) and keeps its data for your agents:
 
 - **A note per day** — recovery, HRV, resting heart rate, sleep, strain and workouts land in `HEALTH_FOLDER` as properties and a short `Whoop` section; text you write below that section stays.
+- **A report per week** — each ISO week gets a note in the health folder's `Wochen/` subfolder, updated through the week: its medians against your baseline, bedtimes, workouts, alerts and goal progress, with a row per day. Embed it in your weekly review with `![[2026-W50 Whoop#Whoop]]`.
 - **Ask about your body** — `health_overview` compares your newest values with your own 30-day baseline and measures the goals in `Gesundheitsziele.md` in the health folder; `health_days` returns a range of days with what your daily notes and decisions note recorded about them; `health_patterns` shows which recorded habits and events go with better or worse sleep, recovery and HRV, with the day counts behind each.
 - **Alerts in the next conversation** — `vault_find_context` adds the active alerts (resting heart rate up with HRV down, three red recoveries in a row, poor sleep on three of four nights, a falling HRV trend), stated as deviations from your baseline, never as a diagnosis.
-- **Sealed outside the vault** — the WHOOP tokens and records are encrypted with AES-256-GCM (`HEALTH_ENCRYPTION_KEY`) on the data volume; only the day notes are in the vault.
+- **Sealed outside the vault** — the WHOOP tokens and records are encrypted with AES-256-GCM (`HEALTH_ENCRYPTION_KEY`) on the data volume; only the day notes and weekly reports are in the vault.
 
 The [local](./deploy/local/README.md#configuration) and [remote](./deploy/remote/README.md#configuration) guides' Configuration tables list the WHOOP settings.
 

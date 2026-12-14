@@ -371,7 +371,8 @@ export const compareGroups = (params: {
 
   const withFactor = summarizeGroup(withValues)
   const withoutFactor = summarizeGroup(withoutValues)
-  const hasEnoughDays = withValues.length >= MIN_GROUP_DAYS && withoutValues.length >= MIN_GROUP_DAYS
+  const hasEnoughDays =
+    withValues.length >= MIN_GROUP_DAYS && withoutValues.length >= MIN_GROUP_DAYS
   const difference =
     hasEnoughDays && withFactor.median !== null && withoutFactor.median !== null
       ? withFactor.median - withoutFactor.median
@@ -441,6 +442,29 @@ const minutesAfterNoonToClockTime = (minutesAfterNoon: number): string => {
   return `${hours}:${minutes}`
 }
 
+export type BedtimeSummary = Readonly<{
+  nights: number
+  /** `HH:mm`, local time. */
+  median: string
+  earliest: string
+  latest: string
+}>
+
+/** When the main sleep of `days` started: the median, the earliest and the
+ *  latest, with 01:30 later than 23:30. Null when no day has a sleep. */
+export const summarizeBedtimes = (days: readonly HealthDay[]): BedtimeSummary | null => {
+  const starts = days.map(sleepStartMinutesAfterNoon).filter((value) => value !== null)
+  const medianStart = median(starts)
+
+  if (medianStart === null) return null
+  return {
+    nights: starts.length,
+    median: minutesAfterNoonToClockTime(medianStart),
+    earliest: minutesAfterNoonToClockTime(Math.min(...starts)),
+    latest: minutesAfterNoonToClockTime(Math.max(...starts)),
+  }
+}
+
 const findSleepHoursProgress = (
   windowDays: readonly HealthDay[],
   goal: number,
@@ -476,9 +500,20 @@ const findBedtimeProgress = (
   }
 }
 
-const countWorkouts = (days: readonly HealthDay[]): number => {
+export const countWorkouts = (days: readonly HealthDay[]): number => {
   return days.map((day) => day.workouts.length).reduce((total, count) => total + count, 0)
 }
+
+/** Progress toward the sleep and bedtime goals over the nights of
+ *  `windowDays`; null for a goal that is not set. */
+export const findNightGoalProgress = (
+  windowDays: readonly HealthDay[],
+  goals: HealthGoals,
+): Pick<GoalProgress, "sleepHours" | "bedtime"> => ({
+  sleepHours:
+    goals.sleepHours === null ? null : findSleepHoursProgress(windowDays, goals.sleepHours),
+  bedtime: goals.bedtime === null ? null : findBedtimeProgress(windowDays, goals.bedtime),
+})
 
 /** Progress toward each set goal over the seven dates ending at the newest
  *  day; workouts also count over the newest day's ISO week. */
@@ -498,9 +533,7 @@ export const findGoalProgress = (
   return {
     from,
     to: newestDate,
-    sleepHours:
-      goals.sleepHours === null ? null : findSleepHoursProgress(windowDays, goals.sleepHours),
-    bedtime: goals.bedtime === null ? null : findBedtimeProgress(windowDays, goals.bedtime),
+    ...findNightGoalProgress(windowDays, goals),
     workouts:
       goals.workoutsPerWeek === null
         ? null

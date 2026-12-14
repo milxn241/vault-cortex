@@ -3,7 +3,10 @@
  *     has been imported once;
  *  2. stores them, sealed, in the health store;
  *  3. writes the day note of every day whose content changed since the sync
- *     last wrote it, keeping the owner's text outside the `## Whoop` section.
+ *     last wrote it, keeping the owner's text outside the `## Whoop` section;
+ *  4. writes the weekly reports of the newest day's week and the week before
+ *     the same way, so a week's report is complete once the next week begins
+ *     and still follows WHOOP's rescoring of its last days.
  *  - Nothing is fetched before the owner has given consent.
  *  - In read-only mode the records are stored and no note is written.
  *  - Each rewritten note keeps its earlier version in history, and each run
@@ -21,11 +24,14 @@ import type { ClientIdentity } from "../safety/client-identity.js"
 import type { SafetyServices } from "../safety/safety-services.js"
 import type { DailyNotesEnvSettings } from "../vault-operations/daily-notes.js"
 import { resolveSafePath, vaultFs } from "../vault-operations/vault-filesystem.js"
+import { shiftDate } from "./health-analysis.js"
+import type { HealthGoals } from "./health-analysis.js"
 import { healthContext } from "./health-context.js"
 import { buildHealthDays } from "./health-days.js"
 import type { HealthDay } from "./health-days.js"
 import {
   dayNotePath,
+  goalsNotePath,
   mergeWhoopSection,
   renderDayProperties,
   renderDaySection,
@@ -34,6 +40,8 @@ import {
 import { consentSchema, EMPTY_SYNC_PROGRESS, syncProgressSchema } from "./health-state.js"
 import type { BodyMeasurementState } from "./health-state.js"
 import type { HealthStore } from "./health-store.js"
+import { renderWeekProperties, renderWeekSection, weekNotePath } from "./health-week-notes.js"
+import { summarizeWeek, toIsoWeek } from "./health-weeks.js"
 import { WHOOP_RECORD_KINDS } from "./whoop-api.js"
 import type { WhoopBodyMeasurement, WhoopRecord } from "./whoop-api.js"
 import type { CollectionWindow, WhoopClient } from "./whoop-client.js"
@@ -64,6 +72,17 @@ const MAX_NOTE_FAILURES_PER_RUN = 5
 const FIRST_RUN_DELAY = Duration.fromObject({ seconds: 30 })
 
 const MD_EXTENSION = ".md"
+const DAYS_PER_WEEK = 7
+
+/** A note's path and the content the sync gives it: the properties it sets
+ *  and its `## Whoop` section. */
+type RenderedNote = Readonly<{
+  path: string
+  properties: Record<string, unknown>
+  sectionLines: readonly string[]
+}>
+
+type GoalsRead = { status: "read"; goals: HealthGoals | null } | { status: "unreadable" }
 
 type FetchResult =
   | { status: "fetched"; records: WhoopRecord[]; bodyMeasurement: WhoopBodyMeasurement }
@@ -104,6 +123,7 @@ export const createWhoopSync = (params: {
   safety: SafetyServices
 }) => {
   const { vaultPath, healthFolder, client, store, safety } = params
+  const goalsPath = goalsNotePath(healthFolder)
 
   // The run in progress, which a caller starting one meanwhile joins, so the
   // timer and a sign-in never fetch or write at the same time.
@@ -141,20 +161,17 @@ export const createWhoopSync = (params: {
     )
   }
 
-  /** Writes one day's note, unless the sync already wrote this content there.
+  /** Writes one note, unless the sync already wrote this content there.
    *  Returns null for a note left as it is. */
-  const writeDayNote = async (
-    day: HealthDay,
-    dailyNoteTarget: string | null,
+  const writeRenderedNote = async (
+    note: RenderedNote,
     logger: Logger,
   ): Promise<WrittenNote | null> => {
-    const path = dayNotePath(healthFolder, day.date)
-    const properties = renderDayProperties(day)
-    const sectionLines = renderDaySection(day, dailyNoteTarget)
+    const { path, properties, sectionLines } = note
     const renderedText = JSON.stringify({ properties, sectionLines })
 
     // A note the owner deleted or edited stays that way until WHOOP's data
-    // for the day changes.
+    // for it changes.
     if (store.isNoteCurrent(path, renderedText)) return null
 
     const fullPath = resolveSafePath(vaultPath, path)
@@ -191,28 +208,88 @@ export const createWhoopSync = (params: {
     }
   }
 
-  const writeDayNotes = async (
+  const renderDayNotes = async (
     days: ReadonlyMap<string, HealthDay>,
     logger: Logger,
-  ): Promise<NoteWrites> => {
+  ): Promise<RenderedNote[]> => {
     const dailyNoteTargets = await readDailyNoteTargets([...days.keys()], logger)
+
+    return [...days.values()].map((day) => ({
+      path: dayNotePath(healthFolder, day.date),
+      properties: renderDayProperties(day),
+      sectionLines: renderDaySection(day, dailyNoteTargets.get(day.date) ?? null),
+    }))
+  }
+
+  const readGoals = async (logger: Logger): Promise<GoalsRead> => {
+    try {
+      return {
+        status: "read",
+        goals: await healthContext.readGoals({ vaultPath, goalsPath }, logger),
+      }
+    } catch (error) {
+      logger.warn("whoop_goals_unreadable", { path: goalsPath, error: describeError(error) })
+      return { status: "unreadable" }
+    }
+  }
+
+  /** The reports of the newest day's week and the week before. None while
+   *  the goals note cannot be read, so a report never drops its goals for a
+   *  single run. */
+  const renderWeekNotes = async (
+    days: readonly HealthDay[],
+    logger: Logger,
+  ): Promise<RenderedNote[]> => {
+    const newestDate = days.at(-1)?.date
+
+    if (!newestDate) return []
+
+    const goalsRead = await readGoals(logger)
+
+    if (goalsRead.status === "unreadable") return []
+
+    const { goals } = goalsRead
+    const weeks = [toIsoWeek(shiftDate(newestDate, -DAYS_PER_WEEK)), toIsoWeek(newestDate)]
+    return weeks
+      .map((week) => summarizeWeek({ days, week, goals }))
+      .filter((summary) => summary !== null)
+      .map((summary) => ({
+        path: weekNotePath(healthFolder, summary.week.label),
+        properties: renderWeekProperties(summary),
+        sectionLines: renderWeekSection(summary, healthFolder),
+      }))
+  }
+
+  const writeNotes = async (
+    notes: readonly RenderedNote[],
+    logger: Logger,
+  ): Promise<NoteWrites> => {
     const writtenNotes: WrittenNote[] = []
     const failedPaths: string[] = []
 
-    for (const day of days.values()) {
+    for (const note of notes) {
       if (failedPaths.length >= MAX_NOTE_FAILURES_PER_RUN) break
 
       try {
-        const writtenNote = await writeDayNote(day, dailyNoteTargets.get(day.date) ?? null, logger)
+        const writtenNote = await writeRenderedNote(note, logger)
 
         if (writtenNote) writtenNotes.push(writtenNote)
       } catch (error) {
-        const path = dayNotePath(healthFolder, day.date)
-        failedPaths.push(path)
-        logger.warn("whoop_day_note_not_written", { path, error: describeError(error) })
+        failedPaths.push(note.path)
+        logger.warn("whoop_note_not_written", { path: note.path, error: describeError(error) })
       }
     }
     return { writtenNotes, failedPaths }
+  }
+
+  /** Writes the day notes, then the weekly reports. */
+  const writeSyncNotes = async (
+    days: ReadonlyMap<string, HealthDay>,
+    logger: Logger,
+  ): Promise<NoteWrites> => {
+    const dayNotes = await renderDayNotes(days, logger)
+    const weekNotes = await renderWeekNotes([...days.values()], logger)
+    return writeNotes([...dayNotes, ...weekNotes], logger)
   }
 
   const auditNoteWrites = (noteWrites: NoteWrites, detail: string): void => {
@@ -300,7 +377,7 @@ export const createWhoopSync = (params: {
     store.writeState("body_measurement", toBodyMeasurementState(fetchResult.bodyMeasurement, runAt))
 
     const days = buildHealthDays(store.listRecords(logger))
-    const noteWrites = params.readOnlyMode ? NO_NOTE_WRITES : await writeDayNotes(days, logger)
+    const noteWrites = params.readOnlyMode ? NO_NOTE_WRITES : await writeSyncNotes(days, logger)
     const hasWrittenNotes = noteWrites.writtenNotes.length > 0
 
     if (hasWrittenNotes) {

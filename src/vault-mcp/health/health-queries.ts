@@ -32,7 +32,7 @@ import { healthContext } from "./health-context.js"
 import type { DayContext, Decision } from "./health-context.js"
 import { buildHealthDays } from "./health-days.js"
 import type { HealthDay, WorkoutSummary } from "./health-days.js"
-import { describeAlert, toClockTime, toSportName } from "./health-notes.js"
+import { describeAlert, goalsNotePath, toClockTime, toSportName } from "./health-notes.js"
 import { bodyMeasurementStateSchema, syncProgressSchema } from "./health-state.js"
 import type { BodyMeasurementState } from "./health-state.js"
 import type { HealthStore } from "./health-store.js"
@@ -140,9 +140,6 @@ export const MAX_PATTERNS = 12
 const MAX_TOO_LITTLE_DATA = 20
 // A factor seen on one day only is usually free text, not a habit.
 const MIN_LISTED_FACTOR_DAYS = 2
-
-/** The goals note, inside the health folder. */
-const GOALS_NOTE_NAME = "Gesundheitsziele.md"
 
 const DECISION_FACTOR = "entscheidung"
 const WORKOUT_FACTOR = "training"
@@ -348,7 +345,11 @@ type PropertyKinds = {
 }
 
 const collectPropertyKinds = (contexts: ReadonlyMap<string, DayContext>): PropertyKinds => {
-  const kinds: PropertyKinds = { yesNoKeys: new Set(), numberKeys: new Map(), textItemsByKey: new Map() }
+  const kinds: PropertyKinds = {
+    yesNoKeys: new Set(),
+    numberKeys: new Map(),
+    textItemsByKey: new Map(),
+  }
   const properties = [...contexts.values()].flatMap((context) => Object.entries(context.properties))
 
   for (const [key, value] of properties) {
@@ -452,7 +453,7 @@ export const createHealthQueries = (params: {
   dailyNotesEnvSettings: DailyNotesEnvSettings
 }) => {
   const { store, vaultPath, dailyNotesEnvSettings } = params
-  const goalsPath = `${params.healthFolder}/${GOALS_NOTE_NAME}`
+  const goalsPath = goalsNotePath(params.healthFolder)
 
   // The days as of the last successful sync, kept because rebuilding them
   // opens every stored record. A newer sync changes the key.

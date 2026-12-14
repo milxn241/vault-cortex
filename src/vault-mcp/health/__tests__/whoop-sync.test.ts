@@ -1,9 +1,19 @@
 import { describe, expect, it, onTestFinished } from "vitest"
 import { randomBytes } from "node:crypto"
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DateTime } from "luxon"
+import { runsAsRoot } from "../../../__tests__/runs-as-root.js"
 import { loadSafetyConfig } from "../../config.js"
 import { createSafetyServices } from "../../safety/safety-services.js"
 import { createHealthStore } from "../health-store.js"
@@ -48,6 +58,19 @@ const nightRecords = (params: { cycleId: number; daysAgo: number; recoveryScore?
 
 const dayNotePath = (date: string): string =>
   `${HEALTH_FOLDER}/Whoop/${date.slice(0, 4)}/${date} Whoop.md`
+
+/** The ISO week a date falls in, as `2026-W50`. */
+const weekLabel = (date: string): string => {
+  return DateTime.fromISO(date, { zone: "utc" }).toFormat("kkkk-'W'WW")
+}
+
+const weekNotePath = (date: string): string => `${HEALTH_FOLDER}/Wochen/${weekLabel(date)} Whoop.md`
+
+/** A day note's name: the date and ` Whoop`. */
+const DAY_NOTE_NAME_RE = /^\d{4}-\d{2}-\d{2} Whoop\.md$/
+
+/** A weekly report's name: the ISO week and ` Whoop`. */
+const WEEK_NOTE_NAME_RE = /^\d{4}-W\d{2} Whoop\.md$/
 
 type SyncFixture = Awaited<ReturnType<typeof setUpSync>>
 
@@ -116,13 +139,27 @@ const readVaultNote = (fixture: SyncFixture, path: string): Promise<string> => {
   return readFile(join(fixture.vaultPath, path), "utf8")
 }
 
-/** The names of the day notes in the vault, in date order. */
-const listDayNotes = async (fixture: SyncFixture): Promise<string[]> => {
+const listNoteNames = async (fixture: SyncFixture, nameRe: RegExp): Promise<string[]> => {
   const entries = await readdir(fixture.vaultPath, { recursive: true, withFileTypes: true })
   return entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(" Whoop.md"))
+    .filter((entry) => entry.isFile() && nameRe.test(entry.name))
     .map((entry) => entry.name)
     .toSorted()
+}
+
+/** The names of the day notes in the vault, in date order. */
+const listDayNotes = (fixture: SyncFixture): Promise<string[]> => {
+  return listNoteNames(fixture, DAY_NOTE_NAME_RE)
+}
+
+/** The names of the weekly reports in the vault, in week order. */
+const listWeekNotes = (fixture: SyncFixture): Promise<string[]> => {
+  return listNoteNames(fixture, WEEK_NOTE_NAME_RE)
+}
+
+const writeGoalsNote = async (fixture: SyncFixture, content: string): Promise<void> => {
+  await mkdir(join(fixture.vaultPath, HEALTH_FOLDER), { recursive: true })
+  await writeFile(join(fixture.vaultPath, HEALTH_FOLDER, "Gesundheitsziele.md"), content)
 }
 
 const requestedQueries = (fixture: SyncFixture, path: string): Array<Record<string, string>> => {
@@ -153,12 +190,13 @@ describe("createWhoopSync.run", () => {
       `${nightDate(30)} Whoop.md`,
       `${nightDate(1)} Whoop.md`,
     ])
+    // Two day notes and the report of last night's week.
     expect(lastSyncSummary(fixture.lines)).toEqual({
       importsHistory: true,
       fetchedRecords: 4,
       changedRecords: 4,
       days: 2,
-      writtenNotes: 2,
+      writtenNotes: 3,
       failedNotes: 0,
     })
   })
@@ -281,7 +319,7 @@ describe("createWhoopSync.run", () => {
       writer: "whoop",
       clientName: "whoop-sync",
       tool: "whoop_sync",
-      paths: [dayNotePath(nightDate(30)), dayNotePath(nightDate(1))],
+      paths: [dayNotePath(nightDate(30)), dayNotePath(nightDate(1)), weekNotePath(nightDate(1))],
       outcome: "ok",
       detail: "WHOOP history import",
     })
@@ -318,6 +356,7 @@ describe("createWhoopSync.run", () => {
     await fixture.sync.run(fixture.logger)
 
     expect(await listDayNotes(fixture)).toEqual([])
+    expect(await listWeekNotes(fixture)).toEqual([])
     expect(fixture.store.listRecords(fixture.logger)).toHaveLength(4)
     expect(
       fixture.store.readState("sync_progress", syncProgressSchema)?.historyImportedAt,
@@ -381,9 +420,7 @@ describe("createWhoopSync.run", () => {
     await fixture.sync.run(fixture.logger)
 
     expect(await readVaultNote(fixture, dayNotePath(nightDate(1)))).toContain("## Whoop")
-    expect(
-      findLogLines(fixture.lines, "whoop_day_note_not_written").map((line) => line.data),
-    ).toEqual([
+    expect(findLogLines(fixture.lines, "whoop_note_not_written").map((line) => line.data)).toEqual([
       {
         path: blockedPath,
         error: `[Error]: cannot write note "${blockedPath}": that path is not a file`,
@@ -410,7 +447,7 @@ describe("createWhoopSync.run", () => {
 
     await fixture.sync.run(fixture.logger)
 
-    expect(findLogLines(fixture.lines, "whoop_day_note_not_written")).toHaveLength(5)
+    expect(findLogLines(fixture.lines, "whoop_note_not_written")).toHaveLength(5)
     expect(lastSyncSummary(fixture.lines)?.failedNotes).toBe(5)
   })
 
@@ -423,6 +460,64 @@ describe("createWhoopSync.run", () => {
     expect(requestedQueries(fixture, "/v2/cycle")).toHaveLength(1)
     expect(findLogLines(fixture.lines, "whoop_sync_finished")).toHaveLength(1)
   })
+
+  it("writes the weekly reports of the newest day's week and the week before, and no older one", async () => {
+    const fixture = await setUpSync()
+    const nights = [1, 8, 30].map((daysAgo) => nightRecords({ cycleId: daysAgo, daysAgo }))
+    fixture.server.setCollection(
+      "/v2/cycle",
+      nights.map((night) => night.cycle),
+    )
+    fixture.server.setCollection(
+      "/v2/recovery",
+      nights.map((night) => night.recovery),
+    )
+
+    await fixture.sync.run(fixture.logger)
+
+    expect(await listWeekNotes(fixture)).toEqual([
+      `${weekLabel(nightDate(8))} Whoop.md`,
+      `${weekLabel(nightDate(1))} Whoop.md`,
+    ])
+    expect(await readVaultNote(fixture, weekNotePath(nightDate(1)))).toContain(
+      `type: whoop-woche\nwoche: ${weekLabel(nightDate(1))}\n`,
+    )
+  })
+
+  it("measures the weekly report against the goals note", async () => {
+    const fixture = await setUpSync()
+    serveTwoNights(fixture)
+    await writeGoalsNote(fixture, "---\nziel_workouts_pro_woche: 3\n---\n# Gesundheitsziele\n")
+
+    await fixture.sync.run(fixture.logger)
+
+    expect(await readVaultNote(fixture, weekNotePath(nightDate(1)))).toContain(
+      "### Ziele\n\n- Workouts pro Woche: 0 von 3\n",
+    )
+  })
+
+  it.skipIf(runsAsRoot)(
+    "writes the day notes but no weekly report while the goals note cannot be read",
+    async () => {
+      const fixture = await setUpSync()
+      serveTwoNights(fixture)
+      const goalsPath = `${HEALTH_FOLDER}/Gesundheitsziele.md`
+      await writeGoalsNote(fixture, "---\nziel_workouts_pro_woche: 3\n---\n")
+      // No read permission: the read fails with EACCES, not as a missing note.
+      await chmod(join(fixture.vaultPath, goalsPath), 0o000)
+
+      await fixture.sync.run(fixture.logger)
+
+      expect(await listDayNotes(fixture)).toEqual([
+        `${nightDate(30)} Whoop.md`,
+        `${nightDate(1)} Whoop.md`,
+      ])
+      expect(await listWeekNotes(fixture)).toEqual([])
+      expect(
+        findLogLines(fixture.lines, "whoop_goals_unreadable").map((line) => line.data?.["path"]),
+      ).toEqual([goalsPath])
+    },
+  )
 
   it("writes a note for a day whose sleep has no cycle yet", async () => {
     const fixture = await setUpSync()
