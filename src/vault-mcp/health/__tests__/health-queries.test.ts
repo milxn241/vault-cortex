@@ -164,7 +164,12 @@ describe("getOverview", () => {
   it("reports a server that never connected and holds no days", async () => {
     const { queries, logger } = await setUpQueries({
       connection: { state: "not_connected" },
-      syncProgress: { lastRunAt: null, lastSuccessAt: null, historyImportedAt: null, lastError: null },
+      syncProgress: {
+        lastRunAt: null,
+        lastSuccessAt: null,
+        historyImportedAt: null,
+        lastError: null,
+      },
     })
 
     const overview = await queries.getOverview(logger)
@@ -430,8 +435,22 @@ describe("findPatterns", () => {
   }
 
   // A factor on these evenings shows on the next dates' values.
-  const FACTOR_EVENINGS = ["2026-10-31", "2026-11-03", "2026-11-06", "2026-11-09", "2026-11-12", "2026-11-15"]
-  const NEXT_MORNINGS = ["2026-11-01", "2026-11-04", "2026-11-07", "2026-11-10", "2026-11-13", "2026-11-16"]
+  const FACTOR_EVENINGS = [
+    "2026-10-31",
+    "2026-11-03",
+    "2026-11-06",
+    "2026-11-09",
+    "2026-11-12",
+    "2026-11-15",
+  ]
+  const NEXT_MORNINGS = [
+    "2026-11-01",
+    "2026-11-04",
+    "2026-11-07",
+    "2026-11-10",
+    "2026-11-13",
+    "2026-11-16",
+  ]
   const NOVEMBER = { from: "2026-11-01", to: "2026-11-20" }
 
   it("ranks the factors by their strongest effect", async () => {
@@ -439,8 +458,22 @@ describe("findPatterns", () => {
     const { queries, logger } = await setUpQueries({
       days: buildNovemberDays({
         lowDates: NEXT_MORNINGS,
-        middleDates: ["2026-11-03", "2026-11-06", "2026-11-09", "2026-11-12", "2026-11-15", "2026-11-18"],
-        workoutDates: ["2026-11-02", "2026-11-05", "2026-11-08", "2026-11-11", "2026-11-14", "2026-11-17"],
+        middleDates: [
+          "2026-11-03",
+          "2026-11-06",
+          "2026-11-09",
+          "2026-11-12",
+          "2026-11-15",
+          "2026-11-18",
+        ],
+        workoutDates: [
+          "2026-11-02",
+          "2026-11-05",
+          "2026-11-08",
+          "2026-11-11",
+          "2026-11-14",
+          "2026-11-17",
+        ],
       }),
       notes: buildOctoberToNovemberNotes({
         dates: FACTOR_EVENINGS,
@@ -449,7 +482,10 @@ describe("findPatterns", () => {
       }),
     })
 
-    const result = await queries.findPatterns({ ...NOVEMBER, metric: "hrv", factor: undefined }, logger)
+    const result = await queries.findPatterns(
+      { ...NOVEMBER, metric: "hrv", factor: undefined },
+      logger,
+    )
 
     expect(result).toEqual({
       from: "2026-11-01",
@@ -459,13 +495,23 @@ describe("findPatterns", () => {
         {
           factor: "alkohol",
           comparisons: [
-            { metric: "hrv", with: { days: 6, median: 40 }, without: { days: 14, median: 50 }, difference: -10 },
+            {
+              metric: "hrv",
+              with: { days: 6, median: 40 },
+              without: { days: 14, median: 50 },
+              difference: -10,
+            },
           ],
         },
         {
           factor: "training",
           comparisons: [
-            { metric: "hrv", with: { days: 6, median: 45 }, without: { days: 13, median: 50 }, difference: -5 },
+            {
+              metric: "hrv",
+              with: { days: 6, median: 45 },
+              without: { days: 13, median: 50 },
+              difference: -5,
+            },
           ],
         },
       ],
@@ -482,13 +528,21 @@ describe("findPatterns", () => {
       }),
     })
 
-    const result = await queries.findPatterns({ ...NOVEMBER, metric: "hrv", factor: undefined }, logger)
+    const result = await queries.findPatterns(
+      { ...NOVEMBER, metric: "hrv", factor: undefined },
+      logger,
+    )
 
     expect(result.patterns).toEqual([
       {
         factor: "stress ≥ 4",
         comparisons: [
-          { metric: "hrv", with: { days: 6, median: 40 }, without: { days: 14, median: 50 }, difference: -10 },
+          {
+            metric: "hrv",
+            with: { days: 6, median: 40 },
+            without: { days: 14, median: 50 },
+            difference: -10,
+          },
         ],
       },
     ])
@@ -504,13 +558,21 @@ describe("findPatterns", () => {
       }),
     })
 
-    const result = await queries.findPatterns({ ...NOVEMBER, metric: "hrv", factor: "ereignisse" }, logger)
+    const result = await queries.findPatterns(
+      { ...NOVEMBER, metric: "hrv", factor: "ereignisse" },
+      logger,
+    )
 
     expect(result.patterns).toEqual([
       {
         factor: "ereignisse: Prüfung",
         comparisons: [
-          { metric: "hrv", with: { days: 6, median: 40 }, without: { days: 14, median: 50 }, difference: -10 },
+          {
+            metric: "hrv",
+            with: { days: 6, median: 40 },
+            without: { days: 14, median: 50 },
+            difference: -10,
+          },
         ],
       },
     ])
@@ -531,13 +593,21 @@ describe("findPatterns", () => {
       },
     })
 
-    const result = await queries.findPatterns({ ...NOVEMBER, metric: "hrv", factor: "Entsch" }, logger)
+    const result = await queries.findPatterns(
+      { ...NOVEMBER, metric: "hrv", factor: "Entsch" },
+      logger,
+    )
 
     expect(result.patterns).toEqual([
       {
         factor: "entscheidung",
         comparisons: [
-          { metric: "hrv", with: { days: 5, median: 40 }, without: { days: 9, median: 50 }, difference: -10 },
+          {
+            metric: "hrv",
+            with: { days: 5, median: 40 },
+            without: { days: 9, median: 50 },
+            difference: -10,
+          },
         ],
       },
     ])
@@ -553,7 +623,10 @@ describe("findPatterns", () => {
       }),
     })
 
-    const result = await queries.findPatterns({ ...NOVEMBER, metric: "hrv", factor: undefined }, logger)
+    const result = await queries.findPatterns(
+      { ...NOVEMBER, metric: "hrv", factor: undefined },
+      logger,
+    )
 
     expect(result).toEqual({
       from: "2026-11-01",

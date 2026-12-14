@@ -134,7 +134,9 @@ const readDayContexts = async (
   const readContext = async ([date, path]: readonly [string, string]) => {
     try {
       const parsed = await readParsedNote({ vaultPath, path }, logger)
-      return parsed ? ([date, { path, properties: withoutBookkeeping(parsed.data) }] as const) : null
+      return parsed
+        ? ([date, { path, properties: withoutBookkeeping(parsed.data) }] as const)
+        : null
     } catch (error) {
       logger.warn("health_daily_note_unreadable", { path, error: describeError(error) })
       return null
@@ -190,7 +192,10 @@ const readGoals = async (
   params: { vaultPath: string; goalsPath: string },
   logger: Logger,
 ): Promise<HealthGoals | null> => {
-  const parsed = await readParsedNote({ vaultPath: params.vaultPath, path: params.goalsPath }, logger)
+  const parsed = await readParsedNote(
+    { vaultPath: params.vaultPath, path: params.goalsPath },
+    logger,
+  )
 
   if (!parsed) return null
 
