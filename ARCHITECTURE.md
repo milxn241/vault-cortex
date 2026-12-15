@@ -600,8 +600,8 @@ the rules hold for every client without depending on the model's discipline.
   plans in `safety.db` beside the search index, outside the vault, purged
   after `HISTORY_RETENTION_DAYS`.
 - **Client identity** — `client-identity.ts` maps the OAuth client's
-  registered name to the `writer` label (`claude`, `chatgpt`, the name in
-  lower case, or `static` for `MCP_AUTH_TOKEN`).
+  registered name to the `writer` label (`claude`, `chatgpt`, `gemini`, the
+  name in lower case, or `static` for `MCP_AUTH_TOKEN`).
 - **Knowledge tools** — `src/vault-mcp/knowledge/` holds the use cases:
   `find-context.ts` (search, backlinks, memory recall, and the rules note in
   full when the session has not recorded its current version),

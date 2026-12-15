@@ -434,7 +434,7 @@ Vault Cortex writes to personal notes. You decide what it may change, and the fi
 - **Rules before writes** — the first `vault_find_context` call in a conversation returns your rules note (`KNOWLEDGE_RULES_PATH`) in full, and the write guard flags (`warn`) or refuses (`enforce`) any write from a conversation that has not read the rules note's current version.
 - **Change log** — with `CHANGE_LOG_PATH` set, every applied knowledge plan adds one line to that note, newest on top: date, client, actions, linked notes and the plan's summary.
 - **History and restore** — before each write, the server keeps the earlier content in `/data/safety.db` (outside the vault, kept `HISTORY_RETENTION_DAYS`, default 30). `vault_restore_version` lists and restores those versions, deleted notes included.
-- **Audit log** — every guarded write is logged with the client that made it (Claude, ChatGPT or the client's registered name), the versions before and after, and its outcome.
+- **Audit log** — every guarded write is logged with the client that made it (Claude, ChatGPT, Gemini or the client's registered name), the versions before and after, and its outcome.
 - **Deletes need approval** — `DELETE_MODE=confirm` refuses direct deletes and routes them through a knowledge plan the user confirms; `deny` refuses every delete; `allow` (default) keeps the delete tools as they are.
 
 See [ARCHITECTURE.md → Data Integrity](./ARCHITECTURE.md#data-integrity) for the mechanism behind each guarantee and [SECURITY.md → Runtime Hardening](./SECURITY.md#runtime-hardening) for how each part of the server is hardened.

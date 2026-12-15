@@ -101,7 +101,7 @@ const CONFIRMATION_NOTE_THRESHOLD = 3
 // Characters of old and new text the preview shows per change.
 const PREVIEW_TEXT_LIMIT = 400
 
-const WRITER_TAGS: ReadonlySet<string> = new Set(["claude", "chatgpt"])
+const WRITER_TAGS: ReadonlySet<string> = new Set(["claude", "chatgpt", "gemini"])
 
 const isoNow = (): string => {
   const iso = DateTime.now().toUTC().toISO({ suppressMilliseconds: true })

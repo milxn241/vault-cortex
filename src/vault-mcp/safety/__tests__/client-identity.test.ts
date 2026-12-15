@@ -7,6 +7,8 @@ describe("classifyWriter", () => {
     { label: "Claude Code", clientName: "claude-code", expected: "claude" },
     { label: "ChatGPT connector", clientName: "ChatGPT", expected: "chatgpt" },
     { label: "OpenAI client", clientName: "OpenAI Connector", expected: "chatgpt" },
+    { label: "Gemini app", clientName: "Gemini", expected: "gemini" },
+    { label: "Google client", clientName: "Google", expected: "gemini" },
     { label: "another client", clientName: "Cursor", expected: "cursor" },
   ])("labels $label as $expected", ({ clientName, expected }) => {
     expect(classifyWriter(clientName, "client-1")).toBe(expected)

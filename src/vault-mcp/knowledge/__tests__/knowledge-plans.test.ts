@@ -27,6 +27,13 @@ const CHATGPT: ClientIdentity = {
   sessionKey: "session-chatgpt",
 }
 
+const GEMINI: ClientIdentity = {
+  writer: "gemini",
+  clientId: "client-gemini",
+  clientName: "Gemini",
+  sessionKey: "session-gemini",
+}
+
 const DECISIONS_PATH = "Decisions.md"
 const DECISIONS_TEXT =
   "---\ntype: entscheidung\ntags:\n  - planen\n---\n# Decisions\n\n- first decision\n"
@@ -260,36 +267,42 @@ describe("knowledge plans", () => {
     ).rejects.toThrow(`plan "${proposal.plan_id}" was proposed by another client; propose it again`)
   })
 
-  it("creates a note with created, updated and the writer tag", async () => {
-    const { vaultPath, context } = await createFixture()
+  it.each([
+    { label: "ChatGPT", identity: CHATGPT, writer: "chatgpt" },
+    { label: "Gemini", identity: GEMINI, writer: "gemini" },
+  ])(
+    "creates a note with created, updated and the $label writer tag",
+    async ({ identity, writer }) => {
+      const { vaultPath, context } = await createFixture()
 
-    const proposal = await knowledgePlans.propose(
-      context,
-      {
-        summary: "new idea",
-        changes: [
-          {
-            action: "CREATE",
-            path: "Ideas/Garden.md",
-            body: "# Garden\n\nRaised beds.\n",
-            properties: { type: "idee", tags: ["garten"] },
-            reason: "new topic",
-          },
-        ],
-        identity: CHATGPT,
-      },
-      logger,
-    )
-    await knowledgePlans.apply(
-      context,
-      { planId: proposal.plan_id, userConfirmed: false, identity: CHATGPT },
-      logger,
-    )
+      const proposal = await knowledgePlans.propose(
+        context,
+        {
+          summary: "new idea",
+          changes: [
+            {
+              action: "CREATE",
+              path: "Ideas/Garden.md",
+              body: "# Garden\n\nRaised beds.\n",
+              properties: { type: "idee", tags: ["garten"] },
+              reason: "new topic",
+            },
+          ],
+          identity,
+        },
+        logger,
+      )
+      await knowledgePlans.apply(
+        context,
+        { planId: proposal.plan_id, userConfirmed: false, identity },
+        logger,
+      )
 
-    expect(await readFile(join(vaultPath, "Ideas/Garden.md"), "utf8")).toBe(
-      `---\ncreated: ${today}\ntype: idee\ntags:\n  - garten\n  - chatgpt\nupdated: ${today}\nupdated_by: chatgpt\n---\n# Garden\n\nRaised beds.\n`,
-    )
-  })
+      expect(await readFile(join(vaultPath, "Ideas/Garden.md"), "utf8")).toBe(
+        `---\ncreated: ${today}\ntype: idee\ntags:\n  - garten\n  - ${writer}\nupdated: ${today}\nupdated_by: ${writer}\n---\n# Garden\n\nRaised beds.\n`,
+      )
+    },
+  )
 })
 
 describe("duplicate check on new notes", () => {

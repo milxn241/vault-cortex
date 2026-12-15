@@ -4,7 +4,7 @@
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js"
 
 export type ClientIdentity = Readonly<{
-  /** `claude`, `chatgpt`, or the client's registered name in lower case;
+  /** `claude`, `chatgpt`, `gemini`, or the client's registered name in lower case;
    *  `static` for the static token and `unknown` without auth. */
   writer: string
   clientId: string | null
@@ -24,12 +24,16 @@ const CLAUDE_CLIENT_RE = /claude|anthropic/i
 /** Matches client names that belong to OpenAI's apps (ChatGPT connectors). */
 const CHATGPT_CLIENT_RE = /chatgpt|openai/i
 
+/** Matches client names that belong to Google's apps (Gemini custom apps). */
+const GEMINI_CLIENT_RE = /gemini|google/i
+
 /** The writer label for a client name. */
 export const classifyWriter = (clientName: string | null, clientId: string | null): string => {
   if (clientId === "static") return "static"
   if (!clientName) return clientId ? "unknown" : "anonymous"
   if (CLAUDE_CLIENT_RE.test(clientName)) return "claude"
   if (CHATGPT_CLIENT_RE.test(clientName)) return "chatgpt"
+  if (GEMINI_CLIENT_RE.test(clientName)) return "gemini"
   return clientName.trim().toLowerCase()
 }
 
